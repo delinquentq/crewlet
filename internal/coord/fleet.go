@@ -1775,7 +1775,7 @@ type Fleet interface {
 	FeedMarkRegister
 	BackupRegister
 	AdmissionRecords
-	NodeRetirements
+	NodeRemovals
 	CaptureStampRecords
 	RecordReadsRegister
 	ClockRegister

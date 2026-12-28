@@ -31,7 +31,7 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
-		coord.AdmissionKey("node-2"), coord.RetirementKey("node-2")} {
+		coord.AdmissionKey("node-2"), coord.NodeRemovalKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}

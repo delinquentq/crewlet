@@ -247,35 +247,6 @@ func (f *Fleet) ForgetAdmission(_ context.Context, nodeID, incarnation string) e
 	return nil
 }
 
-// RetireNode writes a node's retirement. See the KV backend.
-func (f *Fleet) RetireNode(_ context.Context, r coord.NodeRetirement) error {
-	if err := r.Validate(); err != nil {
-		return err
-	}
-	if err := holdRecord(coord.RetirementKey(r.NodeID), r, coord.SmallValueBytes); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.retirements == nil {
-		f.retirements = map[string]coord.NodeRetirement{}
-	}
-	r.StoredAt = stamp[coord.InPositions](f)
-	f.retirements[r.NodeID] = r
-	return nil
-}
-
-// NodeRetirements reads every retirement, by node.
-func (f *Fleet) NodeRetirements(_ context.Context) ([]coord.NodeRetirement, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]coord.NodeRetirement, 0, len(f.retirements))
-	for _, id := range slices.Sorted(maps.Keys(f.retirements)) {
-		out = append(out, f.retirements[id])
-	}
-	return out, nil
-}
-
 // PutCaptureStamp writes a node's capture stamp record, stored at the twin's
 // own instant. See the KV backend.
 func (f *Fleet) PutCaptureStamp(_ context.Context, r coord.CaptureStampRecord) error {
@@ -364,7 +335,7 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 }
 
 // NodeRecords reads every node's position row, clock row, capture stamp record, admission
-// and retirement. See the KV backend.
+// and removal. See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err error) {
 	if out.Positions, err = f.Positions(ctx); err != nil {
 		return out, err
@@ -375,7 +346,7 @@ func (f *Fleet) NodeRecords(ctx context.Context) (out coord.NodeRecords, err err
 	if out.Admissions, err = f.Admissions(ctx); err != nil {
 		return out, err
 	}
-	if out.Retirements, err = f.NodeRetirements(ctx); err != nil {
+	if out.Removals, err = f.NodeRemovals(ctx); err != nil {
 		return out, err
 	}
 	f.mu.Lock()

@@ -30,14 +30,14 @@ import (
 // executor log counts says it reads executordomain.MediaCaptureNeeds, and every
 // node that may settle a run's row is at sandbox.MediaStampVersion, live on its
 // presence, offline on its record; one that recorded nothing is not looked for. A
-// no names the first node below; a retirement uncounts an offline node.
+// no names the first node below; one that was removed counts no more.
 // ONE THAT HAS NOT SAID IS UNKNOWN, NEVER BELOW: a presence with no status
 // stands on its record, or with none is unsaid, as is a log reader with no record.
 //
 // Mutation: answer apart whatever, skip a node at zero, count no record or a
 // node with none, read a record over a live presence, read a presence with no
-// status or a log reader that has not said as below, honour a retirement a later record
-// voids, read this node's own presence, or name a node out of order.
+// status or a log reader that has not said as below, leave out one that has recorded
+// something since it was removed, or whose removal is still under way, read this node's own presence, or name a node out of order.
 func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 	t.Parallel()
 	all, stamp := readsAll(), sandbox.MediaStampVersion
@@ -55,12 +55,12 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 		live   []presence
 		gone   []string       // held presence, released it
 		stamps map[string]int // recorded two hours ago
-		// retired stand from an hour after the records, retiredBefore from
-		// an hour before them, so a record voids it.
-		retired, retiredBefore []string
-		apart                  bool
-		below                  string // the node a definite no names
-		unread                 bool
+		// removed are out since an hour after the records, and removedBefore since an hour before
+		// them, so that they have recorded something since. leaving are on their way out.
+		removed, removedBefore, leaving []string
+		apart                           bool
+		below                           string // the node a definite no names
+		unread                          bool
 	}{
 		"every node says both": {rows: []fieldReader{selfRow, mediaRow("data-b", later)},
 			live: []presence{self, {"data-b", data, stamp + 1}, {"seats-c", seats, stamp}}, apart: true},
@@ -91,14 +91,17 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 			apart: true},
 		"a recorded node at zero this store never saw present": {rows: []fieldReader{selfRow},
 			live: []presence{self}, stamps: map[string]int{"seats-z": 0}, below: "seats-z"},
-		"an offline node whose retirement stands": {rows: []fieldReader{selfRow},
+		"an offline node that was removed": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": 0},
-			retired: []string{"seats-x"}, apart: true},
-		"a retired node that recorded since": {rows: []fieldReader{selfRow},
+			removed: []string{"seats-x"}, apart: true},
+		"a removed node that recorded since": {rows: []fieldReader{selfRow},
 			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": 0},
-			retiredBefore: []string{"seats-x"}, below: "seats-x"},
-		"a retired node live again": {rows: []fieldReader{selfRow},
-			live: []presence{self, {"seats-x", seats, 0}}, retired: []string{"seats-x"}, below: "seats-x"},
+			removedBefore: []string{"seats-x"}, below: "seats-x"},
+		"an offline node on its way out": {rows: []fieldReader{selfRow},
+			live: []presence{self}, gone: []string{"seats-x"}, stamps: map[string]int{"seats-x": 0},
+			leaving: []string{"seats-x"}, below: "seats-x"},
+		"a removed node live again": {rows: []fieldReader{selfRow},
+			live: []presence{self, {"seats-x", seats, 0}}, removed: []string{"seats-x"}, below: "seats-x"},
 		"an offline data node the log counts, recorded at the stamp": {rows: []fieldReader{selfRow,
 			mediaRow("data-e", all)}, live: []presence{self}, gone: []string{"data-e"},
 			stamps: map[string]int{"data-e": stamp}, apart: true},
@@ -141,10 +144,17 @@ func TestATakeKeepsMediaApartOnlyOnceEveryReaderReadsIt(t *testing.T) {
 				read.stamps = append(read.stamps, coord.CaptureStampRecord{NodeID: node,
 					CaptureStampVersion: version, StoredAt: coord.StoredOn[coord.InPositions](recorded)})
 			}
-			for at, nodes := range map[time.Time][]string{recorded.Add(time.Hour): tc.retired,
-				recorded.Add(-time.Hour): tc.retiredBefore} {
-				for _, node := range nodes {
-					read.retired = append(read.retired, coord.NodeRetirement{NodeID: node, StoredAt: coord.StoredOn[coord.InPositions](at)})
+			for _, r := range []struct {
+				at    time.Time
+				step  coord.RemovalStep
+				nodes []string
+			}{
+				{recorded.Add(time.Hour), coord.RemovalOut, tc.removed}, {recorded.Add(-time.Hour), coord.RemovalOut, tc.removedBefore},
+				{recorded.Add(time.Hour), coord.RemovalStops, tc.leaving},
+			} {
+				for _, node := range r.nodes {
+					read.removed = append(read.removed, coord.NodeRemoval{Node: node, Step: r.step,
+						StoredAt: coord.StoredOn[coord.InPositions](r.at)})
 				}
 			}
 			e := mediaNode(t, fleet, leases)
@@ -423,7 +433,7 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		{"its position rows", fleet(coord.PositionClass)},
 		{"its clock rows", fleet(coord.ClockClass)},
 		{"its capture stamp records", fleet(coord.CaptureStampClass)},
-		{"its retirements", fleet(coord.RetirementClass)},
+		{"its removals", fleet(coord.NodeRemovalClass)},
 		{"what each node reads, by key", fleet(coord.RecordReadsClass) + jsprovision.ReadTerm},
 	} {
 		reads += part.takes
@@ -675,18 +685,18 @@ func btoi(b bool) int {
 	return 0
 }
 
-// mediaFleet is a fleet whose capture stamp records and retirements are the
+// mediaFleet is a fleet whose capture stamp records and removals are the
 // case's, each at the instant it names, and whose reads by key may fail.
 type mediaFleet struct {
 	*rosterFleet
 	stamps   []coord.CaptureStampRecord
-	retired  []coord.NodeRetirement
+	removed  []coord.NodeRemoval
 	readsErr error
 }
 
 func (f mediaFleet) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
 	nodes, err := f.rosterFleet.NodeRecords(ctx)
-	nodes.CaptureStamps, nodes.Retirements = f.stamps, f.retired
+	nodes.CaptureStamps, nodes.Removals = f.stamps, f.removed
 	return nodes, err
 }
 
@@ -755,7 +765,7 @@ func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
 	return nil, errListedApart
 }
 
-func (mediaFleet) NodeRetirements(context.Context) ([]coord.NodeRetirement, error) {
+func (mediaFleet) NodeRemovals(context.Context) ([]coord.NodeRemoval, error) {
 	return nil, errListedApart
 }
 
