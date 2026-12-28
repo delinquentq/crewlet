@@ -1,6 +1,7 @@
 package jetstream
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -177,6 +179,8 @@ type embeddedServer struct {
 	steps *stepper
 	// said is what a start says of its store directory once that can't be written.
 	said storeSaid
+	// removed is whether the others took this member out of their group while it ran ([embeddedServer.takenOut]). Nil on a guest.
+	removed *atomic.Bool
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -1034,7 +1038,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// Before Start, or recovery and store failures log nowhere. Trace stays
 	// off (a line per protocol message); Debug is [Config.Debug], not the log
 	// level. The logger is also how a Fatalf ends the waits below ([Death]).
-	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death), cfg.Debug, false, false)
+	removed := &atomic.Bool{}
+	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death, removed), cfg.Debug, false, false)
 	// Read off the options before Start, which writes the ports it bound back
 	// into them from its goroutine. A death is judged against the listeners.
 	listeners := listenerSpecs{
@@ -1101,7 +1106,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e := &embeddedServer{
 		ns: ns, started: started, death: death,
 		scratch: scratch, dirLock: dirLock, clustered: clustered, metaGroup: metaGroup, leaf: leaf,
-		auth: auth, tunnel: tun, pings: pings,
+		auth: auth, tunnel: tun, pings: pings, removed: removed,
 	}
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
@@ -1333,6 +1338,7 @@ func (l *listenerSpecs) bound(addr *net.TCPAddr) *listenerSpec {
 //     Asked every [clusterReadyAsk] through js, the path the creates will take.
 //   - Its copies led ([embeddedServer.held]): a start that gives a stream its majority
 //     back starts an election too, and a read that meets one ends the boot.
+//   - What it was brought up to date with applied ([embeddedServer.logged]).
 func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.JetStream, replicas int) error {
 	if e == nil || !e.clustered {
 		return nil
@@ -1343,9 +1349,10 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 	// asked does not report the leader silent.
 	answered := errNotAsked
 	streams := 0
+	var meta caughtUp
 	ready := func(last bool) bool {
 		routed := e.routePeers()
-		if !e.ns.JetStreamIsCurrent() {
+		if !e.ns.JetStreamIsCurrent() || !meta.by(e.logged()) {
 			return false
 		}
 		askCtx, cancel := context.WithTimeout(ctx, r.ask)
@@ -1363,10 +1370,13 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
 		return true
 	}
-	// A list no longer written stays so until the process ends, and a member that has one
-	// answers the fleet's asks with "no leader": so the start ends. Looked at before ready,
-	// which doesn't tell.
+	// What ends the start, looked at on both sides of ready, which doesn't tell: A LIST NO
+	// LONGER WRITTEN stays so until the process ends, and a member that has one answers the
+	// fleet's asks with "no leader". ONE THAT WAS TAKEN OUT has heard of it once it is ready.
 	stopped := func() error {
+		if e.takenOut() {
+			return ErrTakenOut
+		}
 		if stop, is := stoppedwrites.ReadList(e.ns); is {
 			return storeUnwritable(e.said, errors.New(stop.Cause))
 		}
@@ -1378,7 +1388,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 			return err
 		}
 		if ready(false) {
-			return nil
+			return stopped()
 		}
 		select {
 		case <-ctx.Done():
@@ -1392,7 +1402,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		return err
 	}
 	if ready(true) {
-		return nil
+		return stopped()
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an
@@ -1407,6 +1417,33 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		"(want %d peers until the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
 		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), needs.placing, said)
 }
+
+// logged is how far the metadata group's log goes that this member has, and how far it has applied it; zero both where it runs none.
+//
+// IT IS CURRENT AS SOON AS IT HAS the entries it lacked, and hears which of them hold with the leader's next heartbeat, up to a second later
+// (raft.go isCurrent, hbInterval, v2.15.4). Until then it goes by what was before them: it holds a stream that is gone, and doesn't know that
+// it was taken out itself.
+func (e *embeddedServer) logged() (has, applied uint64) {
+	groups := e.ns.Raftz(&server.RaftzOptions{GroupFilter: metaGroupLog})
+	if groups == nil {
+		return 0, 0
+	}
+	meta := (*groups)[server.DEFAULT_SYSTEM_ACCOUNT][metaGroupLog]
+	return meta.PIndex, meta.Applied
+}
+
+// caughtUp is what a member has to have applied of the metadata group's log to be ready: all that this held once the member was first current.
+type caughtUp struct{ until uint64 }
+
+// by reports whether it has, of a log that goes as far as has and is applied as far as applied. WHAT COMES IN MEANWHILE HOLDS NOTHING UP, and
+// where the leader had some of the log dropped there is less of it than there was.
+func (c *caughtUp) by(has, applied uint64) bool {
+	c.until = cmp.Or(c.until, has)
+	return applied >= min(c.until, has)
+}
+
+// metaGroupLog is what nats-server calls the metadata group's log (jetstream_cluster.go defaultMetaGroupName, v2.15.4).
+const metaGroupLog = "_meta_"
 
 // wentOnWithout says what a start goes on without, one line for each: the members it
 // isn't routed to, and the streams nobody leads, or why that can't be told. NONE OF IT IS
