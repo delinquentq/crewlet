@@ -152,6 +152,44 @@ func TestARemovalWaitsForThisMembersOwnViewToDropTheVoter(t *testing.T) {
 	}
 }
 
+// A GROUP DECIDES WITHOUT A MEMBER WHILE THE OTHERS THAT RUN ARE MORE THAN HALF OF ALL IT COUNTS, that one among them. Without one that it
+// doesn't count it does whatever it did before.
+//
+// Mutations: count half as enough; count who is away; count the one that goes; leave it out of what the half is of.
+func TestWhomAGroupDecidesWithout(t *testing.T) {
+	t.Parallel()
+	const goes = "node-goes"
+	for name, tc := range map[string]struct {
+		run, away int
+		uncounted bool
+		does      bool
+	}{
+		"both others run":               {run: 2, does: true},
+		"one of two others runs":        {run: 1, away: 1},
+		"its only other runs":           {run: 1},
+		"two of three others run":       {run: 2, away: 1},
+		"all three others run":          {run: 3, does: true},
+		"three of four others run":      {run: 3, away: 1, does: true},
+		"it is the only one":            {},
+		"it isn't counted, and few run": {run: 1, away: 2, uncounted: true, does: true},
+	} {
+		var g MetaGroup
+		if !tc.uncounted {
+			g.Peers = append(g.Peers, MetaPeer{Name: goes, Peer: raftpeer.IDOf(goes), Self: true})
+		}
+		for i := range tc.run + tc.away {
+			name := fmt.Sprintf("node-%d", i)
+			g.Peers = append(g.Peers, MetaPeer{Name: name, Peer: raftpeer.IDOf(name), Offline: i >= tc.run})
+		}
+		if does := g.DecidesWithout(raftpeer.IDOf(goes)); does != tc.does {
+			t.Errorf("%s: it decides without it: %v, want %v", name, does, tc.does)
+		}
+	}
+	if !(MetaGroup{}).DecidesWithout(raftpeer.IDOf(goes)) {
+		t.Error("a broker that is in no group needs somebody")
+	}
+}
+
 // THE GROUP COUNTS THIS MEMBER ONLY WHILE IT DOES, AND NAMES NOBODY IT CANNOT:
 // with a leader, the member is a voter exactly while the peers beside it fall
 // one short of the group's size; leaderless, it is listed like any other. A

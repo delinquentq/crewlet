@@ -233,7 +233,8 @@ func (f *toldFleet) gone(t *testing.T, id string) {
 // Mutation: take any of these orders, refuse the ones a node takes, or judge one it does already; have
 // a drain or a stop judged by the next start, or say who is away before what is wrong; take a start
 // for a restart, or a stop for one; say of a drained node only that it runs; tell its parent nothing
-// where a restart takes the place of a stop; have one that goes already do otherwise.
+// where a restart takes the place of a stop; have one that goes already do otherwise; judge a stop for good
+// no more once it is forced or hurried, or by its roles once it is to go without them.
 func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 	t.Parallel()
 	with := func(o NodeOrder, change func(*NodeOrder)) NodeOrder {
@@ -241,6 +242,7 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		return o
 	}
 	forced := func(o NodeOrder) NodeOrder { return with(o, func(o *NodeOrder) { o.Force = true }) }
+	removes := func(o NodeOrder) NodeOrder { return with(o, func(o *NodeOrder) { o.Removes = true }) }
 	otherAway := func(t *testing.T, f *toldFleet, _ *Engine) {
 		f.started(t, "node-b", nil).DrainAtOnce(t.Context(), ada)
 		synctest.Wait()
@@ -357,6 +359,18 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 			besideOne()(t, f, e)
 			e.hasParent = false
 		}, forced(stop), ErrNodeKeptRunning, ""},
+		"a stop for good where nothing leaves it down": {func(t *testing.T, f *toldFleet, e *Engine) {
+			besideOne()(t, f, e)
+			e.hasParent = false
+		}, removes(stop), nil, coord.AwayStop},
+		"a stop for good of the only node":                      {nil, removes(stop), &RolesNeedNode{}, ""},
+		"a stop for good beside a drained node":                 {otherAway, removes(stop), &OthersAway{}, ""},
+		"a stop for good without its roles":                     {nil, removes(forced(stop)), nil, coord.AwayStop},
+		"a stop for good without its roles, beside one drained": {otherAway, removes(forced(stop)), &OthersAway{}, ""},
+		"a hurried stop for good beside a drained node": {otherAway, with(removes(stop), func(o *NodeOrder) { o.Now = true }),
+			&OthersAway{}, ""},
+		"a stop for good of a node that is told to stop already": {besideOne(stop), removes(stop), nil, coord.AwayStop},
+		"a restart for good":  {nil, removes(restart), ErrInvalidNodeOrder, ""},
 		"a stop in a mode":    {nil, with(stop, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }), ErrInvalidNodeOrder, ""},
 		"a mode nobody knows": {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
 		"a drain in a mode":   {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }), ErrInvalidNodeOrder, ""},
