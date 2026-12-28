@@ -176,7 +176,6 @@ type EmailOffWhy string
 // The reasons, in the order they are looked at.
 const (
 	EmailOffNoCompany  EmailOffWhy = "no_company"
-	EmailOffVersion    EmailOffWhy = "version"
 	EmailOffSwitch     EmailOffWhy = "switch"
 	EmailOffSettings   EmailOffWhy = "settings"
 	EmailOffStopped    EmailOffWhy = "stopped"
@@ -205,8 +204,6 @@ func (e *Engine) emailOffs() []EmailOff {
 	switch {
 	case c == nil || c.Config == nil:
 		off = append(off, EmailOff{EmailOffNoCompany, "This node runs no company yet.", "Give it a company's settings."})
-	case !config.EmailRuns():
-		off = append(off, EmailOff{EmailOffVersion, config.EmailDoesNotRun, ""})
 	case !c.Config.Email.Enabled:
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
 			"An administrator turns it on there, with `email.enabled: true` or `crewlet email on`."})
@@ -296,7 +293,7 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	// THE BOOK AND THE DNS SIDE BY SIDE: each may take five seconds to say nothing, and `crewlet email
 	// status` gives this node ten for all of it.
 	var asked sync.WaitGroup
-	if state.Enabled && c.Config.EmailOn() {
+	if state.Enabled {
 		asked.Go(func() { state.WayIn, state.Budgets = e.emailInBook(ctx) })
 	}
 	state.Entries, err = e.emailEntries(ctx, c)
@@ -339,12 +336,6 @@ func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
 func (e *Engine) mailServer() bool { return e.profile.RunsMail() }
 
 // emailCarries is what this build can do with the work an email starts
-// ([coord.MailStatus.Carries]): nothing in a version that can't run email, and in this one all
-// there is, the private addresses of systems and sites with it. A server that carries less
-// leaves such an address to this one ([emailWho.Target]).
-func emailCarries() int {
-	if config.EmailRuns() {
-		return 2
-	}
-	return 0
-}
+// ([coord.MailStatus.Carries]): all there is, the private addresses of systems and sites with it.
+// A server that carries less leaves such an address to this one ([emailWho.Target]).
+const emailCarries = 2

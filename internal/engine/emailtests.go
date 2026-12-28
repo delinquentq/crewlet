@@ -294,7 +294,7 @@ func (e *Engine) emailSendingHeld() *coord.MailTest {
 // mailStatus is this node's part in email as its status record carries it, which every
 // node says, also of a company without email ([coord.MailStatus]).
 func (e *Engine) mailStatus() *coord.MailStatus {
-	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
+	out := &coord.MailStatus{Carries: emailCarries, State: coord.MailOff, Address: e.emailSendsFrom()}
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()

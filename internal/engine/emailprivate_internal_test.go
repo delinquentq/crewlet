@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
@@ -510,7 +509,6 @@ func TestASignUpsEmailOwesNoAnswer(t *testing.T) {
 // day old less a minute; or take a failed reading for none.
 func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)+
 		"  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n"),
@@ -623,10 +621,9 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 // A SERVER THAT KNOWS THE PRIVATE ADDRESSES SAYS SO, so that one that doesn't says "later" of
 // them and not that they don't exist.
 //
-// Mutation: leave emailCarries as it was.
+// Mutation: have emailCarries be 1.
 func TestAServerSaysThatItKnowsPrivateAddresses(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	if status := (&Engine{}).mailStatus(); status.Carries != 2 || status.State != coord.MailOff {
 		t.Errorf("a server says that it carries %d", status.Carries)
 	}

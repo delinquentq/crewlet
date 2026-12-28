@@ -669,7 +669,6 @@ func TestTheEnginesOwnPodsAreAsked(t *testing.T) {
 	inCluster := kubeAPI
 	kubeAPI = func() (*sandbox.KubeAPI, error) { return cluster.API(), nil }
 	t.Cleanup(func() { kubeAPI = inCluster })
-	config.RunEmailInTests()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
