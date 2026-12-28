@@ -374,8 +374,8 @@ func TestAnExternalBrokerIsNotThisFleetsToList(t *testing.T) {
 }
 
 // A MEMBER THAT HOLDS A LIVE PRESENCE IS NOT REMOVED WITHOUT FORCE: it is still
-// running, and a running member removed from the group rejoins as a voter at
-// its next restart. Gone, it is removed through a live member's system account —
+// running, and a running member taken out of the group stores and answers nothing
+// until its next start. Gone, it is removed through a live member's system account —
 // a leaf's gesture carried by a member, never by the member being removed while
 // another will do — and the metadata group's own refusal travels back to the
 // asker as the sentinel a caller branches on.

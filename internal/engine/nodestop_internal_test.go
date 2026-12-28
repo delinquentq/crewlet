@@ -212,8 +212,8 @@ func TestOnlyAStopWaitsForWhatIsInItsBoxes(t *testing.T) {
 	}{
 		"a restart":                    {goes: goesFor{reason: coord.AwayRestart}, jobs: works, beside: true},
 		"a stop":                       {goes: goesFor{reason: coord.AwayStop}, jobs: works, beside: true, holds: "still works"},
-		"a forced stop":                {goes: goesFor{reason: coord.AwayStop, forced: true}, jobs: works, holds: "still works"},
-		"a stop that waits for nobody": {goes: goesFor{reason: coord.AwayStop, hurried: true}, jobs: works},
+		"a forced stop":                {goes: goesFor{reason: coord.AwayStop, unjudged: true}, jobs: works, holds: "still works"},
+		"a stop that waits for nobody": {goes: goesFor{reason: coord.AwayStop, unjudged: true, endsWork: true}, jobs: works},
 		"a stop with nothing in them":  {goes: goesFor{reason: coord.AwayStop}, beside: true},
 		"a stop of the only node":      {goes: goesFor{reason: coord.AwayStop}, holds: "no other node takes work"},
 	} {
