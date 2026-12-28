@@ -66,6 +66,13 @@ func (w whereabouts) lives(process string) bool {
 		w.away != nil && w.away.Boot == process && w.away.State != coord.AwayGone
 }
 
+// fails reports whether the node can't run its engine, however often that is tried: what keeps it from it is on its entry
+// until the engine runs.
+func (w whereabouts) fails() bool {
+	n := w.entry()
+	return n != nil && n.Failed != nil
+}
+
 // startsAgain reports whether the node is started again or starting, however many starts of it
 // have failed: what is on its disk is there again once one succeeds.
 func (w whereabouts) startsAgain() bool {

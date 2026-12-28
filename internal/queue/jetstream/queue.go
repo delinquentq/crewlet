@@ -205,6 +205,17 @@ type Config struct {
 	// makes a stream: what the whole fleet has set goes before this node's own.
 	Making func(ctx context.Context, js jetstream.JetStream) (Making, error)
 
+	// MayJoin, where it is set, is asked before a cluster member's server starts, over js as a guest of the others:
+	// an error keeps it from starting, and is what the start fails with. NOT ONCE IT HAS JOINED, when it is a voter
+	// of the metadata group already: one that goes down again right away leaves the group a voter more to wait for.
+	// Where none of the others answers it isn't asked, as in a fleet that starts as a whole ([askToJoin]).
+	MayJoin func(ctx context.Context, js jetstream.JetStream) error
+
+	// MayStay, where it is set, is asked over js once the broker answers, whatever this client's part in it, and before the client makes
+	// anything there: an error is what its start fails with. group is the metadata group as this member sees it, whose others may need it by
+	// now ([MetaGroup.DecidesWithout]), and empty where the broker isn't a member of one.
+	MayStay func(ctx context.Context, js jetstream.JetStream, group MetaGroup) error
+
 	// MaxDeliver overrides the delivery budget: the delivery at which the
 	// consume loop dead-letters a message a return spent. Zero uses the
 	// derived default; tests shrink it so a dead-letter assertion costs a
@@ -564,11 +575,26 @@ func newQueueOn(ctx context.Context, cfg Config, embedded *embeddedServer, owns 
 	if err := embedded.awaitClusterReady(ctx, q.js, q.cfg.Replicas); err != nil {
 		return nil, q.abandonOpen(err)
 	}
+	if err := q.mayStay(ctx); err != nil {
+		return nil, q.abandonOpen(err)
+	}
 	q.readyAt = time.Now()
 	if err := q.ensureStreams(ctx); err != nil {
 		return nil, q.abandonOpen(err)
 	}
 	return q, nil
+}
+
+// mayStay asks [Config.MayStay].
+func (q *Queue) mayStay(ctx context.Context) error {
+	if q.cfg.MayStay == nil {
+		return nil
+	}
+	group, err := q.embedded.group()
+	if err != nil && !errors.Is(err, ErrNoMetaGroup) {
+		return err
+	}
+	return q.cfg.MayStay(ctx, q.js, group)
 }
 
 // abandonOpen closes the connection of a queue whose open failed after the
