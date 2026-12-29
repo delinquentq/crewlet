@@ -132,9 +132,8 @@ const VendorService = "vendor"
 
 // servicesOf is the company's resolved backends, and which of them this node
 // serves only once restarted, as awaiting reads them off the same company; a
-// nil awaiting names none. emailOn is [config.Company.EmailOn], handed in for
-// the case that holds what is said under each of its answers.
-func servicesOf(c *config.Company, emailOn bool, awaiting func(*config.Company) []string) *OrgServices {
+// nil awaiting names none.
+func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *OrgServices {
 	tracker := string(c.TrackerBackendFor())
 	if _, connected := c.TrackerConnection(); connected {
 		tracker = VendorService
@@ -149,7 +148,7 @@ func servicesOf(c *config.Company, emailOn bool, awaiting func(*config.Company) 
 		Chat:      string(c.ChatBackendFor()),
 		Code:      string(c.CodeBackendFor()),
 	}
-	if emailOn {
+	if c.EmailOn() {
 		services.Email = c.Email.Domain
 	}
 	if awaiting != nil {
@@ -319,7 +318,7 @@ func orgProjection(company func() (*config.Company, *org.Organization),
 		Policies:    slices.Clone(c.Policies),
 		Timezone:    c.Location().String(),
 		TokenBudget: orgTokenBudget(c.TokenBudget),
-		Services:    servicesOf(c, c.EmailOn(), awaiting),
+		Services:    servicesOf(c, awaiting),
 		Roles:       b.seats(rootSeats(roster)),
 		Units:       b.units(topUnits(roster)),
 		Derived:     &derived,
