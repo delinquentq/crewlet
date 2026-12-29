@@ -111,6 +111,36 @@ func migrationNode(t *testing.T, mode statelog.MaintenanceMode) (*Engine, *coord
 	return e, fleet, src, objects, srv
 }
 
+// THE FILES GO ONE WAY AT A TIME: while the fleet's record names another store beside the one that new ones go into, some may be there, which a pass
+// doesn't read, or are about to go there. Nothing is copied, nor is the record another.
+//
+// Mutations: copy all the same; look at the stores that files were in alone.
+func TestNoFileIsMigratedWhileTheyMoveAlready(t *testing.T) {
+	t.Parallel()
+	broker, other := config.StoreObjects{}, bucketNamed("other")
+	next, ahead := inStores(t, other).In, inStores(t, broker)
+	ahead.Next = &next
+	for name, record := range map[string]coord.ObjectBackends{
+		"some may be in another": inStores(t, broker, other), "they go into another": ahead} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, fleet, src, objects, srv := migrationNode(t, statelog.ModeNormal)
+			version := recordFiles(t, fleet, record)
+			e.backends.Objects = filesIn(t, fleet, aStore{broker, memobj.New()}, aStore{other, memobj.New()})
+			for _, final := range []bool{false, true} {
+				_, err := e.migrateTo(t.Context(), final, objects, collect.References{src}, ObjectMigrationReport{From: "nats", To: objects.Identity()})
+				if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "already") {
+					t.Errorf("a pass that is the last: %v, answered %v, want a refusal", final, err)
+				}
+			}
+			is, _, err := fleet.ObjectBackends(t.Context())
+			if err != nil || is.Version != version || len(srv.Keys()) != 0 {
+				t.Errorf("the record is %+v (%v) and the bucket holds %q, want nothing done", is, err, srv.Keys())
+			}
+		})
+	}
+}
+
 // A FINAL PASS IS REFUSED WHILE A NEWER BUILD'S ROWS MAY NAME A FILE: a data
 // node the fleet counts running a log this build does not know is a refusal
 // naming that log, before anything is copied or sealed. It says to run one build

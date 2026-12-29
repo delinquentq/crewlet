@@ -198,8 +198,7 @@ func checkKept(p *problems, path Path, last, lastDefault int, daily *int, dailyD
 // the bucket one node has to itself, `<prefix><node id>/`. IT ENDS THE UPLOADS IT FINDS
 // THERE AND REMOVES FILES NO COPY OF ITS OWN HOLDS, which a live one's would be.
 func (o BackupOffsite) Holds(files StoreObjects) bool {
-	return o.On() && files.BackendOrDefault() == ObjectBackendS3 &&
-		strings.TrimSuffix(o.S3.Endpoint, "/") == strings.TrimSuffix(files.S3.Endpoint, "/") &&
+	return o.On() && files.BackendOrDefault() == ObjectBackendS3 && o.S3.server() == files.S3.server() &&
 		o.S3.Bucket == files.S3.Bucket && strings.HasPrefix(files.S3.Prefix+filesUnder, o.S3.Prefix)
 }
 

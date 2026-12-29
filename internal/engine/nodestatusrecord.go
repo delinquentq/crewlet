@@ -170,15 +170,9 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 // tool servers; its part in the company's email; and how far it is with where the
 // company's files are.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
-	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
-	// a clean stop deletes the record.
-	e.keepReadings(ctx, e.Company())
-	mcpRows := e.mcpStatus(ctx)
-	// AND EACH INSTANCE'S OUTAGE, which a restart would otherwise date anew.
-	e.keepMCPDown(ctx)
-	return coord.NodeStatusRecord{
-		MCP: mcpRows, Models: e.modelStatus(ctx), Runners: e.runnerStatus(),
-		Infra: NodeInfra(e.backends.Over(e.boot)), ResumesBlocked: e.resumesBlocked(),
+	is := coord.NodeStatusRecord{
+		Runners: e.runnerStatus(),
+		Infra:   NodeInfra(e.backends.Over(e.boot)), ResumesBlocked: e.resumesBlocked(),
 		Clock:        e.refusedClock(),
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),
@@ -186,6 +180,17 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 		Errors: e.errorRows(), Alarms: e.AlarmRuns(),
 		Mail: e.mailStatus(), Files: e.filesStatus(),
 	}
+	if !e.Mode().Publishes() {
+		return is // It runs none of the company's models and servers.
+	}
+	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
+	// a clean stop deletes the record.
+	e.keepReadings(ctx, e.Company())
+	is.MCP = e.mcpStatus(ctx)
+	// AND EACH INSTANCE'S OUTAGE, which a restart would otherwise date anew.
+	e.keepMCPDown(ctx)
+	is.Models = e.modelStatus(ctx)
+	return is
 }
 
 // writtenRow is one row as this node last wrote it: its fingerprint

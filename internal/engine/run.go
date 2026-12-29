@@ -2685,6 +2685,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// loop, as a forgotten publisher breaks the exclusion; it is the LAST thing
 	// in the constructor, so a later loop cannot start by accident.
 	if !e.mode.Publishes() {
+		// WHAT IT IS, IT SAYS IN EVERY MODE, beside its presence: whoever takes a
+		// server out, keeps fewer copies of the logs or moves the files waits for
+		// each node that runs to say so.
+		e.startStatusRecords(ctx)
 		log.InfoContext(ctx, "maintenance_mode_started",
 			"mode", e.mode, "node", nodeID, "incarnation", e.incarnation,
 			"detail", "the broker and the coordination estate are up and no "+

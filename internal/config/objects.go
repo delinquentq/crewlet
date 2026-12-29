@@ -120,7 +120,9 @@ func (o StoreObjects) Recorded() (json.RawMessage, error) {
 
 // RecordedStoreObjects reads back what [StoreObjects.Recorded] wrote.
 //
-// A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is.
+// A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is. So what
+// one adds that doesn't goes into a field of [coord.ObjectBackend] beside these, which an older build keeps and passes over: among
+// them it would take the store from each node that isn't upgraded yet.
 func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) {
 	var o StoreObjects
 	read := json.NewDecoder(bytes.NewReader(raw))
@@ -245,6 +247,24 @@ func checkObjectIdentity(s3 Path, o S3Bucket) error {
 			"so shorten the endpoint or the prefix", len(recorded), MaxRecordedStoreBytes)
 	}
 	return p.err()
+}
+
+// server is whose buckets b's endpoint leads to, the same for each way to write one address. AMAZON'S ENDPOINTS ARE ALL ONE:
+// a bucket's name is that bucket's whichever region is asked for it. China's, where names are apart, are taken for the others'
+// to be safe.
+func (b S3Bucket) server() string {
+	u, err := url.Parse(b.Endpoint)
+	if err != nil {
+		return b.Endpoint
+	}
+	host, port := strings.ToLower(u.Hostname()), strings.TrimLeft(u.Port(), "0")
+	if b.Endpoint == "" || strings.HasSuffix("."+host, ".amazonaws.com") || strings.HasSuffix("."+host, ".amazonaws.com.cn") {
+		return "amazonaws.com"
+	}
+	if port == map[string]string{"http": "80", "https": "443"}[u.Scheme] {
+		port = ""
+	}
+	return u.Scheme + "://" + host + ":" + port + strings.TrimRight(u.EscapedPath(), "/")
 }
 
 // checkS3Endpoint refuses an endpoint no request to the bucket can be sent to,

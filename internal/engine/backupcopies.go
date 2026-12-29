@@ -60,10 +60,8 @@ func (e *Engine) backupCopies(schedule *backupschedule.Schedule, now func() time
 	return backupschedule.CopierOptions{
 		Schedule: schedule,
 		Where:    address,
+		Apart:    e.copiesApart,
 		Open: func(ctx context.Context) (backupschedule.Offsite, error) {
-			if err := e.copiesApart(); err != nil {
-				return nil, err
-			}
 			// COUNTED NOWHERE: the node's figures of a bucket are of the one the
 			// company's files are in.
 			c := bucketConfig(area)

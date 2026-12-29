@@ -78,6 +78,12 @@ func TestANodeGoesByWhereTheFilesAre(t *testing.T) {
 	if is := e.backends.Over(&boot).Store.Objects.NatsMaxBytes; is != 5*gib {
 		t.Errorf("the bucket on the broker may hold %d bytes, want the 5 GiB of the node's file", is)
 	}
+	kept := e.backends.Objects.Kept()
+	recordFiles(t, fleet, inStores(t, bucketNamed("c")))
+	if moved, err := e.backends.Objects.Moved(t.Context(), kept); err != nil || !moved {
+		t.Fatalf("the node hears of it: (%v, %v)", moved, err)
+	}
+	goesBy("once they went where it doesn't reach them", "s3", "c", false, inBucket)
 }
 
 // WHAT A MOVE OF THE FILES WAITS FOR IS ALL SAID: which record the node goes by, each store that it can't use and why, how many files it still puts
@@ -114,6 +120,7 @@ func TestANodeSaysHowFarItIsWithTheFiles(t *testing.T) {
 		if moved, err := stores.Moved(t.Context(), kept); err != nil || !moved {
 			t.Fatalf("the node hears of it: (%v, %v)", moved, err)
 		}
+		synctest.Wait()
 		is := e.filesStatus()
 		if is.Version != stores.Record().Version || is.Version == record.Version || is.Puts != 1 || !is.Signed.Shown().IsZero() ||
 			len(is.Unopened) != 1 || is.Unopened[0].At != 2 || !strings.Contains(is.Unopened[0].Why, "/b/") {

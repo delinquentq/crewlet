@@ -65,8 +65,16 @@ func reachedBy(store coord.ObjectBackend, own config.StoreObjects) (config.Store
 	return is, nil
 }
 
-// filesIn is each store that the company's files may be in, as a node whose own file says own reaches it: those that the fleet's record names,
-// but for one that they only go into next, or own itself where none was opened yet. One that the node can't reach isn't among them.
+// filesAt is store as a node whose own file says own reaches it, or as the record has it where such a node doesn't.
+func filesAt(store coord.ObjectBackend, own config.StoreObjects) (config.StoreObjects, error) {
+	if is, err := reachedBy(store, own); err == nil {
+		return is, nil
+	}
+	return storeObjectsOf(store)
+}
+
+// filesIn is each store that the company's files may be in ([filesAt]): those that the fleet's record names, but for one that they only go into
+// next, or own itself where none was opened yet. One that this build can't read isn't among them.
 func (b *Backends) filesIn(own config.StoreObjects) []config.StoreObjects {
 	if b == nil || b.Objects == nil {
 		return []config.StoreObjects{own}
@@ -74,7 +82,7 @@ func (b *Backends) filesIn(own config.StoreObjects) []config.StoreObjects {
 	var out []config.StoreObjects
 	record := b.Objects.Record()
 	for _, store := range append([]coord.ObjectBackend{record.In}, record.Also...) {
-		if is, err := reachedBy(store, own); err == nil {
+		if is, err := filesAt(store, own); err == nil {
 			out = append(out, is)
 		}
 	}
@@ -87,7 +95,7 @@ func (b *Backends) Over(boot *config.Bootstrap) *config.Bootstrap {
 	if b == nil || b.Objects == nil || boot == nil {
 		return boot
 	}
-	is, err := reachedBy(b.Objects.Record().In, boot.Store.Objects)
+	is, err := filesAt(b.Objects.Record().In, boot.Store.Objects)
 	if err != nil {
 		return boot
 	}

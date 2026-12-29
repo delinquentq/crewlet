@@ -117,6 +117,11 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.StoreObjects,
 	refs collect.References, report ObjectMigrationReport) (ObjectMigrationReport, error) {
 
+	if len(e.backends.Objects.Record().Named()) > 1 {
+		// A PASS READS THE STORE THAT NEW FILES GO INTO, and some may be in the other.
+		return report, migrationRefused("the company's files are on their way from one object store to another already. " +
+			"Wait until the fleet's record names one store alone, and run this again")
+	}
 	if err := e.memoryHolds(objects); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrMigrationRefused, err)
 	}
