@@ -258,7 +258,22 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	if c.runner.AsksHold() {
 		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
-		c.fact(t, "woken", func(f *fact) { f.wakesOnceItEnds(t) })
+		c.fact(t, "woken", func(f *fact) { f.wakesOnceItEnds(t, 0, false) })
+		for left, name := range []string{"none-left", "one-left"} {
+			c.fact(t, name, func(f *fact) { f.keepsItsAnswer(t, 2+left, 2, false, false) })
+			c.fact(t, name+"-early", func(f *fact) { f.keepsItsAnswer(t, 2+left, 2, false, true) })
+		}
+		c.fact(t, "two-left", func(f *fact) { f.wakesOnceItEnds(t, 4, false) })
+	}
+	if c.runner.AsksHold() && c.rig.leavesAgent != nil {
+		asked := 0
+		c.fact(t, "agent-woken", func(f *fact) { asked = f.wakesOnceItEnds(t, 0, true) })
+		c.fact(t, "agent-at-cap", func(f *fact) { f.endsAtItsCap(t) })
+		c.fact(t, "agent-left-at-cap", func(f *fact) { f.waitsAtItsCap(t) })
+		if asked > 0 {
+			c.fact(t, "agent-none-left", func(f *fact) { f.keepsItsAnswer(t, asked, asked, true, false) })
+			c.fact(t, "agent-one-left", func(f *fact) { f.keepsItsAnswer(t, asked+1, asked, true, false) })
+		}
 	}
 
 	if c.rig.asPerson != "" {
@@ -910,8 +925,8 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 // runUnsaid is [check.run] with nothing printed of it, and the run's error stream.
 func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, given ...beside) (ran, []byte) {
 	t.Helper()
-	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, append(given, beside{})[0])}
+	before, with := len(c.server.Asked()), append(given, beside{})[0]
+	out := ran{bridge: serveBridge(t, c.name, with)}
 	req = out.bridge.wire(req)
 	env := c.env(box)
 	maps.Copy(env, req.Env)
@@ -926,6 +941,11 @@ func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequ
 	handle, err := c.runner.Start(ctx, box, req)
 	if err == nil {
 		if err = c.over(ctx, box, handle); err == nil {
+			// As the engine's row of the run hands it over ([sandbox.PendingRun.Handle]).
+			handle.TurnCap = req.Limits.MaxTurns
+			if with.hold != nil {
+				handle.Straggling = with.hold.straggling()
+			}
 			out.Result, err = c.runner.Collect(ctx, box, handle, queue.NewAnswerBudget(nil))
 		} else {
 			err = errors.Join(err, box.KillJob(context.WithoutCancel(ctx), handle.CommandID))
@@ -1024,12 +1044,12 @@ func (r ran) printed(words string) string {
 	return ""
 }
 
-// agentRequests is how many requests the run's agent made, a title's, a summary's or
-// its memory's left out ([ofItsAgent]).
+// agentRequests is how many requests the run's agents made, a title's, a summary's or
+// its memory's left out ([ofItsAgent]), and one its harness dropped before it was answered.
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if ofItsAgent(a.Request) {
+		if !a.Gone && ofItsAgent(a.Request) {
 			n++
 		}
 	}

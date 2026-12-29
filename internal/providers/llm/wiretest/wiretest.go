@@ -289,9 +289,11 @@ type Reply struct {
 	Broken bool
 	// Cut is a reply that ends at its length limit, as its API says it.
 	Cut bool
-	// Late is how long the provider takes over the reply, none where its client goes
-	// first ([Asked.Gone]). Other requests are answered meanwhile.
-	Late time.Duration
+	// Late is how long the provider takes over the reply, and Until holds it back before
+	// that until it returns, handed its client's context: none is given where its client
+	// goes first ([Asked.Gone]). Other requests are answered meanwhile.
+	Late  time.Duration
+	Until func(context.Context)
 }
 
 // Refusal is a provider refusing a request: the status, and the body as sent.
@@ -357,20 +359,25 @@ func (s *Server) answer(ctx context.Context, r Request) (Reply, bool) {
 	reply, n := s.reply(r), len(s.asked)
 	s.asked = append(s.asked, Asked{Request: r, Reply: reply})
 	s.mu.Unlock()
-	if reply.Late == 0 {
+	if reply.Late == 0 && reply.Until == nil {
 		return reply, true
+	}
+	if reply.Until != nil {
+		reply.Until(ctx)
 	}
 	late := time.NewTimer(reply.Late) //fixedwait:simulated a provider slow over its reply
 	defer late.Stop()
 	select {
 	case <-late.C:
-		return reply, true
 	case <-ctx.Done():
-		s.mu.Lock()
-		s.asked[n].Gone = true
-		s.mu.Unlock()
-		return reply, false
 	}
+	if ctx.Err() == nil {
+		return reply, true
+	}
+	s.mu.Lock()
+	s.asked[n].Gone = true
+	s.mu.Unlock()
+	return reply, false
 }
 
 // refuse answers a request the server knows nothing of. One for a WebSocket is

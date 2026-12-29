@@ -381,15 +381,28 @@ func TestACutReplySaysItEndedAtItsLimit(t *testing.T) {
 // A LATE REPLY HOLDS UP NO OTHER, AND SAYS WHERE ITS CLIENT WENT FIRST: a harness that
 // ends with a request out is told by that alone.
 //
-// Mutations, each red: hold the server's lock over the wait; keep one gone as answered.
+// Mutations, each red: hold the server's lock over the wait; keep one gone as answered;
+// call what holds a reply back under that lock, or not at all.
 func TestALateReplyHoldsUpNoOtherAndSaysItsClientWent(t *testing.T) {
-	t.Parallel()
+	for name, late := range map[string]wiretest.Reply{
+		"by its time": {Text: "late", Late: time.Hour},
+		"held back":   {Text: "late", Until: func(ctx context.Context) { <-ctx.Done() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			aLateReplyHoldsUpNoOther(t, late)
+		})
+	}
+}
+
+func aLateReplyHoldsUpNoOther(t *testing.T, late wiretest.Reply) {
+	t.Helper()
 	s := spokenAPIs[wiretest.Completions]
 	asked := make(chan struct{}, 1)
-	server := wiretest.Serve(t, "m", func(r wiretest.Request) wiretest.Reply {
+	server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
 		if len(asked) == 0 {
 			asked <- struct{}{}
-			return wiretest.Reply{Text: "late", Late: time.Hour}
+			return late
 		}
 		return wiretest.Reply{Text: "whole"}
 	})
