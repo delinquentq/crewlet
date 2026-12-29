@@ -1,0 +1,15 @@
+set -u
+RED=0; I=0
+for c in $(git rev-list --reverse 84aa10b4db131700443ef052df7fa39a244bfb02..HEAD); do
+  I=$((I+1)); [ $((I % 3)) = 1 ] || continue
+  git checkout -q --force "$c"; echo "== $(git log -1 --format=%s | cut -c1-90)"
+  go build ./... > /tmp/each.log 2>&1; B=$?
+  go vet ./internal/... ./cmd/... >> /tmp/each.log 2>&1; V=$?
+  go test -count=1 ./internal/objstore/... ./internal/artifactupload ./internal/backup >> /tmp/each.log 2>&1; T=$?
+  go test -count=1 -run "Backup|Refus|Health|Object|Code" ./internal/api ./internal/api/httpjson >> /tmp/each.log 2>&1; A=$?
+  go test -count=1 -timeout 20m -run "Object|File|Backup|Upload|Collector|Bucket|Archive|Sealed|Store" ./internal/engine >> /tmp/each.log 2>&1; E=$?
+  echo "build $B, vet $V, tests $T $A $E, unformatted: $(git show --name-only --diff-filter=d --format= "$c" | grep '\.go$' | xargs -r gofmt -l | tr '\n' ' ')"
+  grep -E '^(ok|FAIL)' /tmp/each.log | cut -c1-120
+  [ $B$V$T$A$E = 00000 ] || { RED=1; grep -v '^#' /tmp/each.log | grep -vE '^20[0-9-]+ [0-9:.]+ +(DEBUG|INFO|WARN|ERROR)' | grep -E -- '--- FAIL|_test\.go:[0-9]+: |\.go:[0-9]+:[0-9]+: |^panic|DATA RACE' | sed -n '1,60p' | cut -c1-300; }
+done
+exit $RED
