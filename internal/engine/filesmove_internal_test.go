@@ -711,25 +711,28 @@ func TestAMoveGoesByWhatEveryNodeThatRunsSays(t *testing.T) {
 	})
 }
 
-// aBroker is one whose bucket takes most, or that doesn't say.
+// aBroker is one whose bucket takes most, is sealed, or isn't told of.
 type aBroker struct {
 	queue.EventQueue
-	most uint64
-	err  error
+	most   uint64
+	sealed bool
+	err    error
 }
 
 func (b aBroker) FleetStream(_ context.Context, name string) (jetstream.FleetStream, error) {
 	if name != natsobj.Stream {
 		return jetstream.FleetStream{}, errors.New("no stream of the files")
 	}
-	return jetstream.FleetStream{Name: name, MaxBytes: b.most}, b.err
+	return jetstream.FleetStream{Name: name, MaxBytes: b.most, Sealed: b.sealed}, b.err
 }
 
 // THE FILES GO TO THE BROKER ONLY WHERE ITS BUCKET HAS ROOM FOR THEM ALL, and whoever has to give it more reads how. What nobody can say yet is waited
-// for as well, never taken for room. Where there is no bucket yet it is the one that this node would make. A provider's has whatever it needs.
+// for as well, never taken for room, and so is a bucket that takes nothing any more, or that is gone. Beforehand there may be none yet: then it is the one that
+// this node would make, and it has whatever is given with the files. A provider's has all that it needs.
 //
 // Mutations: go by their bytes alone; take an unread count, or a broker that doesn't answer, for room; hold them to a limit that there is none of; hold a
-// provider's bucket to the broker's; take a bucket that isn't there for one without a limit, or for one that can't be read.
+// provider's bucket to the broker's; take one that is sealed for one with room; let them go where there is none; have none beforehand keep them; go by what it
+// takes now where it is given more, or less.
 func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -738,6 +741,8 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 		to     config.StoreObjects
 		broker queue.EventQueue
 		file   int64 // what this node's own gives the bucket
+		ahead  bool  // that they are only to go there, with given for it
+		given  int64
 		none   bool
 		silent bool
 		says   string
@@ -748,8 +753,12 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 		"nobody counted them":       {to: onBroker, broker: aBroker{most: 100 * gib}, none: true, says: "isn't known yet"},
 		"no word of the count":      {to: onBroker, broker: aBroker{most: 100 * gib}, silent: true, says: "how much room the files need can't be told"},
 		"no word of the bucket":     {to: onBroker, broker: aBroker{err: errors.New("no such stream")}, says: "how much the broker's bucket may take can't be told"},
-		"there is no bucket yet":    {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs)},
-		"and it would be too small": {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs) - 1, says: "`crewlet fleet set"},
+		"it is sealed":              {to: onBroker, broker: aBroker{sealed: true}, says: "takes no file ever again"},
+		"it is gone":                {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs), says: "the broker has no bucket"},
+		"there is no bucket yet":    {ahead: true, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs)},
+		"and it would be too small": {ahead: true, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs) - 1, says: "`crewlet fleet set"},
+		"it is given just enough":   {ahead: true, broker: aBroker{most: 1}, given: int64(needs)},
+		"it is given too little":    {ahead: true, broker: aBroker{most: 100 * gib}, given: int64(needs) - 1, says: "`crewlet fleet set"},
 		"to a provider's":           {to: bucketNamed("acme"), broker: aBroker{most: 1}, none: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -765,7 +774,12 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 			if tc.silent {
 				e.backends.Fleet = silentCount{fleet}
 			}
-			says, err := e.filesHindered(t.Context(), nil, toldEntry(t, tc.to), false)
+			says, err := "", error(nil)
+			if tc.ahead {
+				says = e.brokerLacks(t.Context(), tc.given, true)
+			} else {
+				says, err = e.filesHindered(t.Context(), nil, toldEntry(t, tc.to), false)
+			}
 			if err != nil || (tc.says == "") != (says == "") || !strings.Contains(says, tc.says) {
 				t.Errorf("the files are kept from it by %q (%v), want %q", says, err, tc.says)
 			}

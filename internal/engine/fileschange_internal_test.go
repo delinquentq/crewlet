@@ -288,7 +288,7 @@ func TestWhereTheFilesAreIsSaidWithHowFarTheyHaveCome(t *testing.T) {
 		}
 		for ends, row := range rows {
 			is := out.Settings["store.objects."+ends]
-			if got := fmt.Sprint(inJSON(is.Value), " ", string(is.Is), " ", is.Met, " ", is.Waits); got != row || is.Looked != (f.recorded(t)) {
+			if got := fmt.Sprint(inJSON(is.Value), " ", string(is.Is), " ", is.Met, " ", is.Waits); got != row || is.Looked != f.recorded(t) {
 				t.Errorf("%s: %s is said as %q, looked at: %v; want %q", name, ends, got, is.Looked, row)
 			}
 		}

@@ -27,7 +27,7 @@ func (e *Engine) filesHindered(ctx context.Context, rows move.Rows, wish coord.O
 	case err != nil:
 		return "", err
 	case to.BackendOrDefault() == config.ObjectBackendNATS:
-		return e.brokerLacks(ctx, 0), nil
+		return e.brokerLacks(ctx, 0, false), nil
 	case !anew:
 		return "", nil
 	}
@@ -91,13 +91,34 @@ type fleetStream interface {
 }
 
 // brokerLacks is that the broker's own bucket has too little room for the company's files, or that nobody can say, "" for enough: it takes
-// no more than it is given, and once it is full nobody uploads anything. given is what somebody gives it with the files, 0 for nothing.
+// no more than it is given, and once it is full nobody uploads anything. given is what somebody gives it with the files, 0 for nothing, and
+// ahead whether they are only to go there: until a node has opened it there may be none, and then it is as large as this one would make it.
 //
 // BY WHAT THEY TAKE AS THEY WERE LAST COUNTED ([coord.StorageCount]), which is some files too few or too many.
-func (e *Engine) brokerLacks(ctx context.Context, given int64) string {
+func (e *Engine) brokerLacks(ctx context.Context, given int64, ahead bool) string {
 	broker, is := e.backends.Queue.(fleetStream)
 	if !is {
 		return ""
+	}
+	bucket, _, err := askBriefly(ctx, func(ctx context.Context) (jetstream.FleetStream, bool, error) {
+		stream, unread := broker.FleetStream(ctx, natsobj.Stream)
+		return stream, unread == nil, unread
+	})
+	switch none := errors.Is(err, natsjs.ErrStreamNotFound); {
+	case none && ahead:
+		reserved, _ := objectsReservation(ctx, e.boot, e.backends.Queue, func(dir string) (int64, error) {
+			return freeBesideBackups(ctx, e.boot, dir)
+		})
+		bucket.MaxBytes = uint64(reserved)
+	case none:
+		return "the broker has no bucket for the files any more: have them stay where they are, and ask again, so that a node makes one"
+	case err != nil:
+		return "how much the broker's bucket may take can't be told: " + err.Error()
+	case bucket.Sealed:
+		return "the broker's bucket is sealed, and takes no file ever again: have the files stay where they are"
+	}
+	if given > 0 {
+		bucket.MaxBytes = uint64(given)
 	}
 	count, counted, err := askBriefly(ctx, e.backends.Fleet.StorageCount)
 	switch {
@@ -106,29 +127,7 @@ func (e *Engine) brokerLacks(ctx context.Context, given int64) string {
 	case !counted:
 		return "how much room the files need isn't known yet: a node counts them each minute"
 	}
-	most := uint64(given)
-	if given == 0 {
-		if most, err = e.bucketTakes(ctx, broker); err != nil {
-			return "how much the broker's bucket may take can't be told: " + err.Error()
-		}
-	}
-	return bucketLacks(count, most)
-}
-
-// bucketTakes is how much the broker's own bucket may hold, 0 for whatever comes, and where there is none yet, what this node would make one
-// for.
-func (e *Engine) bucketTakes(ctx context.Context, broker fleetStream) (uint64, error) {
-	bucket, _, err := askBriefly(ctx, func(ctx context.Context) (jetstream.FleetStream, bool, error) {
-		stream, unread := broker.FleetStream(ctx, natsobj.Stream)
-		return stream, unread == nil, unread
-	})
-	if errors.Is(err, natsjs.ErrStreamNotFound) {
-		reserved, _ := objectsReservation(ctx, e.boot, e.backends.Queue, func(dir string) (int64, error) {
-			return freeBesideBackups(ctx, e.boot, dir)
-		})
-		return uint64(reserved), nil
-	}
-	return bucket.MaxBytes, err
+	return bucketLacks(count, bucket.MaxBytes)
 }
 
 // bucketLacks is that the broker's bucket, which takes most at most, 0 for no such limit, is too small for the files counted, ""

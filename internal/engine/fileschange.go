@@ -83,7 +83,7 @@ func (s *FleetSettings) judgeFiles(ctx context.Context, change *config.FleetChan
 		return stays, warns, nil
 	}
 	if onBroker {
-		if lacks := s.e.brokerLacks(ctx, size); lacks != "" {
+		if lacks := s.e.brokerLacks(ctx, size, true); lacks != "" {
 			warns = append(warns, lacks)
 		}
 	}
