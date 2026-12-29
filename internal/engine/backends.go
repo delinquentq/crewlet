@@ -644,9 +644,9 @@ type ObjectStoreMismatchError struct {
 }
 
 func (e *ObjectStoreMismatchError) Error() string {
-	return fmt.Sprintf("store.objects names %q on this node and the fleet keeps its files in %q: every node must "+
-		"name the same object store, or the company's files split between the two. Set store.objects on this "+
-		"node to match the others and start it again", e.Configured, e.Fleet)
+	return fmt.Sprintf("store.objects names %q on this node and the fleet keeps its files in %q, which only a node whose own file names it "+
+		"can reach: nobody has told the whole fleet of it. Set store.objects on this node to match the others and start it again, or set it "+
+		"for all of them through one that runs (`crewlet fleet set %s=s3 …`), and this one needs none", e.Configured, e.Fleet, filesSetting)
 }
 
 // openObjects has the node go by the fleet's record of where the company's files are ([coord.ObjectStores]), which the first node of

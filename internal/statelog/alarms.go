@@ -1031,6 +1031,9 @@ type FleetSettingWaits struct {
 	Streams, Done int
 	For           time.Duration
 	Waits         string
+	// Files is whether it says where the company's files are to be, which no stream has: Want is the store, and For how long they haven't
+	// come any nearer to it.
+	Files bool
 }
 
 // FleetSettingNotSet is one that a node's own file gives, nobody has set for the fleet, and the streams don't have:
@@ -1039,6 +1042,8 @@ type FleetSettingNotSet struct {
 	Path, File, Has string
 	With, Streams   int
 	Set             string
+	// Files is whether it says where the company's files are: File is the store that the node's file names, and Has the one that they are in.
+	Files bool
 }
 
 // FeedOutage is one change feed that holds no consumer.
@@ -2600,7 +2605,10 @@ var table = []rule{
 				if s.For >= FleetSettingAlarmAfter {
 					text := fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of them for %s", s.Done, s.Streams,
 						s.Want, s.Path, spoken(s.For))
-					if s.Streams == 1 {
+					switch {
+					case s.Files:
+						text = fmt.Sprintf("the company's files are to be in %s, and for %s they haven't come any nearer", s.Want, spoken(s.For))
+					case s.Streams == 1:
 						text = fmt.Sprintf("%s asks for %s, and for %s its stream hasn't come to it", s.Path, s.Want, spoken(s.For))
 					}
 					said = append(said, text+prefixed(": ", s.Waits))
@@ -2612,8 +2620,10 @@ var table = []rule{
 			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
 			"little room, give the volume under that server's stream.store_dir more, or raise its " +
 			"stream.store_max_bytes. Where the broker has fewer servers than each stream is to have copies, add one, " +
-			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. To take a " +
-			"change back, set what the streams had before. `crewlet fleet settings` shows how far each setting " +
+			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. Where it is the " +
+			"company's files that wait, a server that can't use their store says why, and nothing goes there before " +
+			"all of them can; a file that no store gives back whole is to be restored, uploaded again or deleted. To " +
+			"take a change back, set what was there before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
@@ -2633,13 +2643,19 @@ var table = []rule{
 				}
 				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %s %s: `crewlet fleet set %s` sets it "+
 					"for %s", s.File, s.Path, have, s.Has, s.Set, whom)
+				if s.Files {
+					said[i] = fmt.Sprintf("this node's settings file names %s for the company's files, and they are in %s: `crewlet fleet "+
+						"set %s` moves them there", s.File, s.Has, s.Set)
+				}
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},
 		remedy: "What a node's file gives here is what a stream is made with, and counts for none that is there. " +
 			"Run the command that the alarm names, and the fleet brings every stream to it while the company " +
-			"works; or take the setting out of the file, where the streams are to stay as they are. See " +
-			"docs/guides/node-settings.md, Settings of the whole fleet.",
+			"works; or take the setting out of the file, where the streams are to stay as they are. Where it is " +
+			"the store of the company's files, keep its two credentials under the names in the command first, or " +
+			"under others that you name there (`crewlet secrets set`). See docs/guides/node-settings.md, Settings of " +
+			"the whole fleet.",
 	},
 	{
 		// The threshold is the node's own budget, measured: the number that
