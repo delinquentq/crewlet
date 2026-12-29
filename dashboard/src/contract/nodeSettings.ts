@@ -48,6 +48,8 @@ export interface NodeSetting {
   class: string;
   /** The page that says how one is changed that no node's file is changed for, and its heading. */
   how?: string;
+  /** Only a person who signed in as themselves changes it, never Ask Crewlet. */
+  person: boolean;
   /** One of [SETTING_TYPES], and `items` the same of each entry of a list or a map. */
   type: string;
   items?: string;
@@ -123,6 +125,7 @@ export interface NodeSettingMove {
   /** One of [SETTING_CLASSES]. */
   class: string;
   how?: string;
+  person: boolean;
   /** What the file gives before and after, absent where it gives nothing. */
   before?: unknown;
   after?: unknown;

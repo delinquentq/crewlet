@@ -106,7 +106,7 @@ func TestWhatTheWholeFleetHasIsSaidWithTheSettingsThereAre(t *testing.T) {
 			all++
 		}
 	}
-	for query, want := range map[string]int{"?class=fleet": all, "?class=fleet&q=replicas": 1, "?class=fleet&q=max_concurrent": 0} {
+	for query, want := range map[string]int{"?class=fleet": all, "?class=fleet&q=event_retention": 1, "?class=fleet&q=max_concurrent": 0} {
 		var answer struct{ Settings []struct{ Class string } }
 		if rec := send(t, a, http.MethodGet, "/fleet/settings"+query); json.Unmarshal(rec.Body.Bytes(), &answer) != nil ||
 			len(answer.Settings) != want || slices.ContainsFunc(answer.Settings, func(s struct{ Class string }) bool { return s.Class != "fleet" }) {
@@ -175,8 +175,8 @@ func TestAChangeForTheWholeFleetIsAskedForAsItWasSent(t *testing.T) {
 		want := map[string]any{"changed": false, "moves": []any{}, "deletes": "", "warnings": []any{}, "tag": "7"}
 		if len(tc.out.Moves) > 0 {
 			want = map[string]any{"changed": true, "tag": "8", "deletes": gone,
-				"moves": []any{map[string]any{"path": "stream.event_retention_hours", "class": "fleet", "how": how, "before": 72.5},
-					map[string]any{"path": "stream.replicas", "class": "fleet", "how": how, "after": 3.0}},
+				"moves": []any{map[string]any{"path": "stream.event_retention_hours", "class": "fleet", "how": how, "person": false, "before": 72.5},
+					map[string]any{"path": "stream.replicas", "class": "fleet", "how": how, "person": false, "after": 3.0}},
 				"warnings": []any{map[string]any{"path": "stream.replicas", "message": "one server runs", "introduced": true}}}
 		}
 		said, _ := body["warnings"].([]any)

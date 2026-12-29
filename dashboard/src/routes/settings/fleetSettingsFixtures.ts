@@ -50,7 +50,7 @@ export function allNodes(
 export function changed(over: Partial<FleetSettingsChanged> = {}): FleetSettingsChanged {
   return {
     changed: true,
-    moves: [{ path: COPIES, class: "fleet", before: 3, after: 5 }],
+    moves: [{ path: COPIES, class: "fleet", person: false, before: 3, after: 5 }],
     deletes: "",
     warnings: [],
     tag: "t2",

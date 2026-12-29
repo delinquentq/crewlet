@@ -236,7 +236,12 @@ describe("a change of one", () => {
   test("that deletes for good says so, and its button does", async () => {
     const deletes = "Events older than 24 hours are deleted at once, and nothing brings them back.";
     await open(allNodes(), {
-      replies: [[200, changed({ deletes, moves: [{ path: EVENTS, class: "fleet", after: 24 }] })]],
+      replies: [
+        [
+          200,
+          changed({ deletes, moves: [{ path: EVENTS, class: "fleet", person: false, after: 24 }] }),
+        ],
+      ],
     });
     await type("Events are kept for", "24");
     const asks = screen.getByRole("alertdialog", REVIEW);
@@ -249,7 +254,9 @@ describe("a change of one", () => {
   // Mutations: send the empty field as a nought or an empty text; say that the nodes come to it.
   test("takes the setting out where its field is emptied, and says that all stays as it is", async () => {
     const calls = await open(allNodes(), {
-      replies: [[200, changed({ moves: [{ path: COPIES, class: "fleet", before: 3 }] })]],
+      replies: [
+        [200, changed({ moves: [{ path: COPIES, class: "fleet", person: false, before: 3 }] })],
+      ],
     });
     await type("Copies of every stream", "");
     expect(asked(calls)).toEqual([{ ...patch(null), with: { dry_run: "true" } }]);

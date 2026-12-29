@@ -123,14 +123,32 @@ func (o StoreObjects) Recorded() (json.RawMessage, error) {
 // A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is. So what
 // one adds that doesn't goes into a field of [coord.ObjectBackend] beside these, which an older build keeps and passes over: among
 // them it would take the store from each node that isn't upgraded yet.
-func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) {
+func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) { return storeObjectsAt(nil, raw) }
+
+// storeObjectsAt reads raw as [RecordedStoreObjects] does, its faults under path.
+func storeObjectsAt(path Path, raw json.RawMessage) (StoreObjects, error) {
 	var o StoreObjects
 	read := json.NewDecoder(bytes.NewReader(raw))
 	read.DisallowUnknownFields()
 	if err := read.Decode(&o); err != nil {
-		return StoreObjects{}, err
+		return StoreObjects{}, fault(path, ErrUnknownField, "a later build wrote it, and this one can't read it: %v", err)
 	}
-	return o, o.validate(nil)
+	return o, o.validate(path)
+}
+
+// Told is which store o names, as the fleet's record has it for every node to go by, whatever its own file says
+// (coord.ObjectBackend.Told): with the names that the credentials are kept under ([StoreObjects.KeyNames]).
+func (o StoreObjects) Told() (json.RawMessage, error) {
+	if _, _, err := o.KeyNames(); err != nil {
+		return nil, err
+	}
+	o.Backend, o.NatsMaxBytes = o.BackendOrDefault(), 0
+	told, err := json.Marshal(o)
+	if err == nil && len(told) > MaxRecordedStoreBytes {
+		err = fault(field(filesBlock+".s3"), ErrOutOfRange, "takes %d bytes of the fleet's record of its object store; it can take "+
+			"at most %d, so shorten the endpoint, the prefix or the names of the credentials", len(told), MaxRecordedStoreBytes)
+	}
+	return told, err
 }
 
 // KeyNames is under which name each of the bucket's credentials is kept, for a store that every node is told of, both empty where it
@@ -145,7 +163,7 @@ func (o StoreObjects) KeyNames() (id, secret string, err error) {
 		}
 		name, is := envref.Whole(written)
 		if !is {
-			p.add(field("store.objects.s3."+of), ErrShape, "is read by every node, so it can only name a secret, as one ${NAME}: keep "+
+			p.add(field(filesBlock+".s3."+of), ErrShape, "is read by every node, so it can only name a secret, as one ${NAME}: keep "+
 				"the credential with `crewlet secrets set NAME`")
 		}
 		return name
