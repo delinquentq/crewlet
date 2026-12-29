@@ -217,14 +217,14 @@ func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
 }
 
 // NO SUB-AGENT HOLDS A KIMI RUN PAST ITS TURN CAP: Kimi's own cap, or the answer,
-// ended the main agent's turn at its cap-th request with one still at work, and
-// the turn its end opens would be past the cap. The run ends, says so, and has no
-// turn to cancel. Short of the cap the same sub-agent holds it until it ended.
-// The session goes idle only once the driver has read every step: a frame naming
-// a sub-agent comes last, and the socket sends that agent's frame, then the
-// idle, only once the driver subscribed to it ([kimiProbe.subscribed]).
+// ended the main agent's turn at its cap-th request with one still at work, which
+// its record shows only once that request was made, and whatever either asked next
+// would be past the cap. The driver stops it, says so, and ends the run. Short of
+// the cap the same sub-agent holds it until it ended. The session goes idle only once
+// the driver has read every step ([kimiAllRead]).
 //
-// Mutation: hold the run for it, or end one short of its cap — a case fails.
+// Mutations, each red: hold the run for it; look for one only as the cap is reached;
+// stop one short of the cap.
 func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 	t.Parallel()
 	var events []string
@@ -233,9 +233,7 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 			events = append(events, line)
 		}
 	}
-	events = append(events, `{"type":"item.started","turn_id":"t_gate","item":{"type":"tool_call","item_id":"call_gate",`+
-		`"agent_refs":[{"agent_id":"agent-gate","role":"child"}]},"agent_id":"main"}`,
-		`{"type":"context","agent_id":"agent-gate"}`)
+	events = append(events, kimiAllRead("agent-gate")...)
 	const atWork = `{"type":"turn.prompt","agentId":"main"}
 {"type":"task.started","agentId":"main","info":{"taskId":"task-0","agentId":"agent-0","detached":true,"kind":"agent"}}
 {"type":"turn.ended","agentId":"main","reason":"completed"}
@@ -257,10 +255,14 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 					waits++
 				}
 			}
-			if want := map[bool]int{true: 1, false: 3}[capped]; waits != want || len(probe.cancels) != 0 {
-				t.Errorf("the run ended after %d waits and %d cancels, want %d and none", waits, len(probe.cancels), want)
+			want, stops := 3, []string(nil)
+			if capped {
+				want, stops = 1, []string{kimiCancelsSub}
 			}
-			if said := strings.Contains(stdout.String(), `{"type":"crewlet.turn_cap","requests":3}`); said != capped {
+			if waits != want || !slices.Equal(probe.cancels, stops) {
+				t.Errorf("the run ended after %d waits with the cancels %q, want %d and %q", waits, probe.cancels, want, stops)
+			}
+			if said := strings.Contains(stdout.String(), `{"type":"crewlet.turn_cap","requests":3,"stopped":1}`); said != capped {
 				t.Errorf("the stream says its cap ended it: %v, want %v:\n%s", said, capped, stdout)
 			}
 		})
