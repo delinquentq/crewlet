@@ -732,7 +732,7 @@ func (w *world) moves() (stop context.CancelFunc) {
 			w.mu.Lock()
 			wish := entry(w.wish)
 			w.mu.Unlock()
-			at, err := m.Look(ctx, wish)
+			at, err := m.Look(ctx, &wish)
 			w.mu.Lock()
 			w.waits = fmt.Sprintf("%q, %v", at.Waits, err)
 			w.mu.Unlock()
@@ -754,7 +754,7 @@ func (w *world) moves() (stop context.CancelFunc) {
 }
 
 // runs is each node that runs, with what it said last.
-func (w *world) runs(context.Context) (nodes []move.Node, err error) {
+func (w *world) runs(context.Context, coord.ObjectBackends) (nodes []move.Node, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(w.nodes)) {

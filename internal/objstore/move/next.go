@@ -36,6 +36,9 @@ type Look struct {
 	// Nodes is each node that runs.
 	Nodes []Node
 
+	// Hinders is what keeps new files from going into Wish besides, in a sentence's words, "" for nothing.
+	Hinders string
+
 	// Passed is the last pass that ended, nil for none.
 	Passed *Passed
 
@@ -98,7 +101,7 @@ func Next(l Look) (Step, error) {
 		r.Next = &l.Wish
 		return write(r)
 	case at > 0:
-		waits := l.unopened(wish)
+		waits := cmp.Or(l.unopened(wish), l.Hinders)
 		if waits == "" {
 			return write(turned(r, at))
 		}
@@ -114,9 +117,16 @@ func Next(l Look) (Step, error) {
 		step.Waits, step.GoesBy = fmt.Sprintf("the files are in as many object stores as they may be, and all go into %s first",
 			l.called(r.In)), true
 	case len(r.Also) == 0:
+		// WHO SAYS NOTHING YET HAS JUST STARTED, and doesn't without the store that the files are in.
+		l.Nodes = slices.DeleteFunc(slices.Clone(l.Nodes), func(n Node) bool { return n.Says == nil })
 		step.Waits = l.unopened(wish)
 	}
 	return step, nil
+}
+
+// turns reports whether new files go elsewhere by s than they do by r.
+func (s Step) turns(l Look) bool {
+	return s.Write != nil && l.called(s.Write.In) != l.called(l.Record.In)
 }
 
 func write(r coord.ObjectBackends) (Step, error) { return Step{Write: &r}, nil }

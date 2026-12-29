@@ -87,6 +87,7 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		b        *whereabouts.State // what the second of two nodes says, that it goes by the record where a case says nothing
 		silent   bool               // it says nothing
 		without  []string
+		hinders  string
 		passed   *move.Passed
 		writes   string
 		pass     bool
@@ -94,17 +95,21 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		goesBy   bool
 	}{
 		// To another store.
-		"they are there":                 {is: "a", wish: "a"},
-		"they are to go elsewhere":       {is: "a", wish: "b", writes: "a > b"},
-		"every node has it open":         {is: "a > b", wish: "b", writes: "b, a"},
-		"one can't open it":              {is: "a > b", wish: "b", b: hears(cant("b")), waits: `"node-b" can't use b: access denied`},
-		"one can't open another":         {is: "a > b", wish: "b", b: hears(cant("a")), writes: "b, a"},
-		"one goes by an earlier record":  {is: "a > b", wish: "b", b: hears(at(6), puts(1)), waits: `whether "node-b" can use b isn't known yet`},
-		"one says nothing":               {is: "a > b", wish: "b", silent: true, waits: `whether "node-b" can use b isn't known yet`},
-		"they stay after all":            {is: "a > b", wish: "a", b: hears(cant("b")), writes: "a"},
-		"they go to a third after all":   {is: "a > b", wish: "c", b: hears(cant("b")), writes: "a > c"},
-		"they are there but for a node":  {is: "a", wish: "a", b: hears(cant("a")), waits: `"node-b" can't use a: access denied`},
-		"they are there but for hearing": {is: "a", wish: "a", silent: true, waits: `whether "node-b" can use a isn't known yet`},
+		"they are there":                {is: "a", wish: "a"},
+		"they are to go elsewhere":      {is: "a", wish: "b", writes: "a > b"},
+		"every node has it open":        {is: "a > b", wish: "b", writes: "b, a"},
+		"one can't open it":             {is: "a > b", wish: "b", b: hears(cant("b")), waits: `"node-b" can't use b: access denied`},
+		"one can't open another":        {is: "a > b", wish: "b", b: hears(cant("a")), writes: "b, a"},
+		"one goes by an earlier record": {is: "a > b", wish: "b", b: hears(at(6), puts(1)), waits: `whether "node-b" can use b isn't known yet`},
+		"one says nothing":              {is: "a > b", wish: "b", silent: true, waits: `whether "node-b" can use b isn't known yet`},
+		"they stay after all":           {is: "a > b", wish: "a", b: hears(cant("b")), writes: "a"},
+		"they go to a third after all":  {is: "a > b", wish: "c", b: hears(cant("b")), writes: "a > c"},
+		"they are there but for a node": {is: "a", wish: "a", b: hears(cant("a")), waits: `"node-b" can't use a: access denied`},
+		"there, and one just started":   {is: "a", wish: "a", silent: true},
+		"there, and one hasn't heard":   {is: "a", wish: "a", b: hears(at(6)), waits: `whether "node-b" can use a isn't known yet`},
+		"it has no room for them":       {is: "a > b", wish: "b", hinders: "b has no room", waits: "b has no room"},
+		"nor can one open it":           {is: "a > b", wish: "b", hinders: "b has no room", b: hears(cant("b")), waits: `"node-b" can't use b: access denied`},
+		"no room, and they go nowhere":  {is: "a", wish: "a", hinders: "b has no room"},
 
 		// Out of the one that they were in.
 		"nobody puts where they were":    {is: "b, a", wish: "b", writes: "b, a (closed)"},
@@ -158,6 +163,7 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		"to a third that is open":        {is: "b, a > c (closed)", wish: "c", writes: "c, b, a"},
 		"to a third that isn't yet":      {is: "b, a > c", wish: "c", b: hears(cant("c")), writes: "b, a > c (closed)", waits: `"node-b" can't use c: access denied`},
 		"to a third that one can't open": {is: "b, a > c", wish: "c", b: hears(cant("c"), puts(1)), pass: true, waits: `"node-b" can't use c: access denied`},
+		"to a third without the room":    {is: "b, a > c (closed)", wish: "c", hinders: "c has no room", pass: true, waits: "c has no room"},
 		"to a third that never is":       {is: "b, a > c (closed)", wish: "c", b: hears(cant("c")), passed: done(7), writes: "b > c", waits: `"node-b" can't use c: access denied`},
 		"to a fourth":                    {is: "c, b, a", wish: "d", writes: "c, b, a (closed)", waits: "the files are in as many object stores as they may be, and all go into c first", goesBy: true},
 		"to a fourth, where one puts":    {is: "c, b, a", wish: "d", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were", goesBy: true},
@@ -170,7 +176,7 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 				b = hears()
 			}
 			record := recordOf(tc.is)
-			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Without: tc.without, Name: nameOf, Passed: tc.passed, Now: noon,
+			step, err := move.Next(move.Look{Record: record, Wish: entry(tc.wish), Without: tc.without, Hinders: tc.hinders, Name: nameOf, Passed: tc.passed, Now: noon,
 				Nodes: []move.Node{{Name: "node-a", Says: hears()}, {Name: "node-b", Says: b}}})
 			if err != nil {
 				t.Fatal(err)
