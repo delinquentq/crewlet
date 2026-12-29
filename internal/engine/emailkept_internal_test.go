@@ -15,7 +15,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
@@ -424,7 +423,6 @@ func TestARetiredSeatsEmailsAreFoundByItsHandleOrItsID(t *testing.T) {
 // or keep the reading in collectorDuty.settle.
 func TestTheAlarmAboutTheRoomSpeaksOfNow(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	company := parseCompany(t, emailSettingsDoc(9))
 	company.Email.Enabled = true
 	e := newSandboxNodeWith(t, company, func(*Options) {})
