@@ -96,8 +96,10 @@ func (s *fakeSource) Named(_ context.Context, among []objstore.Key,
 	return out, !s.incomplete, nil
 }
 
-// StoredBytes counts nothing: no case here is about the storage limit.
-func (s *fakeSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Stored counts nothing: no case here is about the storage limit.
+func (s *fakeSource) Stored(context.Context) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // fakeWalk is a [fakeSource]'s walk, keyset-paged on the key as a table's is.
 type fakeWalk struct {

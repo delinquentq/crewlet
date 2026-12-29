@@ -244,7 +244,7 @@ func (e *Engine) startStorageCount(ctx context.Context, refs collect.References)
 // an older count beats one held to none.
 func (e *Engine) countStorage(ctx context.Context, refs collect.References) {
 	at := time.Now()
-	bytes, complete, err := refs.StoredBytes(ctx)
+	stored, complete, err := refs.Stored(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			log.WarnContext(ctx, "storage_count_failed", "error", err,
@@ -256,7 +256,7 @@ func (e *Engine) countStorage(ctx context.Context, refs collect.References) {
 		log.InfoContext(ctx, "storage_count_partial",
 			"detail", "this node holds records it could not apply yet, so the count is a floor")
 	}
-	count := coord.StorageCount{Node: e.id, Bytes: bytes, CountedAt: at}
+	count := coord.StorageCount{Node: e.id, Files: stored.Objects, Bytes: stored.Bytes, CountedAt: at}
 	points, err := e.backends.Fleet.BackupPoints(ctx)
 	if err != nil {
 		if ctx.Err() == nil {

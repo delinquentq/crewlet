@@ -58,8 +58,10 @@ func (s *source) Moved(statelog.Position) []objstore.Walk {
 	return []objstore.Walk{&walk{s: s, pass: objstore.PassMove}}
 }
 
-// StoredBytes counts nothing: no case here is about the storage limit.
-func (s *source) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Stored counts nothing: no case here is about the storage limit.
+func (s *source) Stored(context.Context) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // walk is one of a [source]'s walks: every reference its pass reads on its
 // first page, in key order — read when the walk is asked, as an estate's is —

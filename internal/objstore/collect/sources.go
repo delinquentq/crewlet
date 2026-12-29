@@ -66,10 +66,10 @@ type Source interface {
 	// Referenced is.
 	Named(ctx context.Context, among []objstore.Key, at statelog.Position) (map[objstore.Key]objstore.Reference, bool, error)
 
-	// StoredBytes is how many bytes the objects the domain's REQUIRED
-	// tables name take, each once, as this node holds them, and whether
-	// that is COMPLETE: what the company's storage limit is held to.
-	StoredBytes(ctx context.Context) (int64, bool, error)
+	// Stored is how many objects the domain's REQUIRED tables name, each
+	// once, and how many bytes they take, as this node holds them, and
+	// whether that is COMPLETE: what the company's storage limit is held to.
+	Stored(ctx context.Context) (objstore.Amount, bool, error)
 }
 
 // References is every source the engine runs.
@@ -263,41 +263,41 @@ func (s *tableSource) Moved(at statelog.Position) []objstore.Walk {
 	return s.walks(s.moved, objstore.PassMove, at)
 }
 
-// StoredBytes counts the bytes the domain's required tables name in one read,
-// so they are counted at one position; with none, the domain stores nothing
-// the company is owed.
-func (s *tableSource) StoredBytes(ctx context.Context) (int64, bool, error) {
+// Stored counts what the domain's required tables name in one read, so it is
+// counted at one position; with none, the domain stores nothing the company is
+// owed.
+func (s *tableSource) Stored(ctx context.Context) (objstore.Amount, bool, error) {
 	if len(s.required) == 0 {
-		return 0, true, nil
+		return objstore.Amount{}, true, nil
 	}
-	query, err := objstore.StoredBytes(s.required)
+	query, err := objstore.Stored(s.required)
 	if err != nil {
-		return 0, false, err
+		return objstore.Amount{}, false, err
 	}
-	var n int64
+	var n objstore.Amount
 	complete, err := s.estate.Read(ctx, statelog.Position{}, func(tx *sql.Tx) error {
-		if scanErr := tx.QueryRowContext(ctx, query).Scan(&n); scanErr != nil {
-			return fmt.Errorf("count the bytes %s names: %w", s.Name(), scanErr)
+		if scanErr := tx.QueryRowContext(ctx, query).Scan(&n.Objects, &n.Bytes); scanErr != nil {
+			return fmt.Errorf("count the objects %s names: %w", s.Name(), scanErr)
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, false, err
+		return objstore.Amount{}, false, err
 	}
 	return n, complete, nil
 }
 
-// StoredBytes is the bytes every source's required tables name, and whether
-// every source counted completely.
-func (r References) StoredBytes(ctx context.Context) (int64, bool, error) {
-	var total int64
+// Stored is what every source's required tables name, and whether every source
+// counted completely.
+func (r References) Stored(ctx context.Context) (objstore.Amount, bool, error) {
+	var total objstore.Amount
 	whole := true
 	for _, s := range r {
-		n, complete, err := s.StoredBytes(ctx)
+		n, complete, err := s.Stored(ctx)
 		if err != nil {
-			return 0, false, fmt.Errorf("objstore/collect: %s: %w", s.Name(), err)
+			return objstore.Amount{}, false, fmt.Errorf("objstore/collect: %s: %w", s.Name(), err)
 		}
-		total += n
+		total.Add(n.Objects, n.Bytes)
 		whole = whole && complete
 	}
 	return total, whole, nil
@@ -437,7 +437,9 @@ func (recordSource) Named(context.Context, []objstore.Key, statelog.Position) (m
 	return nil, true, nil
 }
 
-func (recordSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+func (recordSource) Stored(context.Context) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // readRecords is a [recordSource] over what its records named at one read.
 type readRecords struct {

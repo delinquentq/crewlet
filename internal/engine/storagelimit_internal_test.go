@@ -344,8 +344,8 @@ func TestACountRecordsTheFilesAndTheBackups(t *testing.T) {
 	e := &Engine{id: "node-a", backends: &Backends{Fleet: fleet}}
 	e.countStorage(ctx, collect.References{&storedSource{bytes: 1234}, &storedSource{bytes: 66}})
 	got, found, err := fleet.StorageCount(ctx)
-	if err != nil || !found || got.Bytes != 1300 || got.BackupBytes != 100 || got.Node != "node-a" {
-		t.Errorf("the count recorded = %+v (found %v, %v), want 1300 bytes and 100 of backups", got, found, err)
+	if err != nil || !found || got.Files != 2 || got.Bytes != 1300 || got.BackupBytes != 100 || got.Node != "node-a" {
+		t.Errorf("the count recorded = %+v (found %v, %v), want 2 files of 1300 bytes and 100 of backups", got, found, err)
 	}
 }
 
@@ -355,4 +355,6 @@ type storedSource struct {
 	bytes int64
 }
 
-func (s *storedSource) StoredBytes(context.Context) (int64, bool, error) { return s.bytes, true, nil }
+func (s *storedSource) Stored(context.Context) (objstore.Amount, bool, error) {
+	return objstore.Amount{Objects: 1, Bytes: s.bytes}, true, nil
+}

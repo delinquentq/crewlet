@@ -127,12 +127,24 @@ func (s *Store) Unlimited() *Store {
 	return &u
 }
 
-// StoredBytes is the statement answering how many bytes the objects tables
-// name take, each object once however many rows name it (a version carrying
-// a file names the object its last version did). No argument.
-func StoredBytes(tables []ReferenceTable) (string, error) {
+// Amount is so many objects, and the bytes that they take.
+type Amount struct {
+	Objects int
+	Bytes   int64
+}
+
+// Add has a be that many objects more, which take bytes.
+func (a *Amount) Add(objects int, bytes int64) {
+	a.Objects += objects
+	a.Bytes += bytes
+}
+
+// Stored is the statement answering how many objects tables name and how many
+// bytes they take, each object once however many rows name it (a version
+// carrying a file names the object its last version did). No argument.
+func Stored(tables []ReferenceTable) (string, error) {
 	if len(tables) == 0 {
-		return "", errors.New("objstore: a count of the bytes no table names")
+		return "", errors.New("objstore: a count of the objects no table names")
 	}
 	parts := make([]string, 0, len(tables))
 	for _, t := range tables {
@@ -142,5 +154,5 @@ func StoredBytes(tables []ReferenceTable) (string, error) {
 		parts = append(parts, `SELECT `+t.Key+` AS object, `+t.Size+` AS size FROM `+t.Table+
 			` WHERE `+t.Key+` IS NOT NULL`)
 	}
-	return `SELECT COALESCE(SUM(size), 0) FROM (` + strings.Join(parts, ` UNION `) + `)`, nil
+	return `SELECT COUNT(*), COALESCE(SUM(size), 0) FROM (` + strings.Join(parts, ` UNION `) + `)`, nil
 }

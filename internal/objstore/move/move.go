@@ -127,7 +127,7 @@ type Options struct {
 // Report is what a pass found of the objects that it saw listed, each of them counted once.
 type Report struct {
 	// Held is what To had already, and Copied what the pass copied into it.
-	Held, Copied Amount
+	Held, Copied objstore.Amount
 
 	// Damaged is what no store gives back whole and the company is owed.
 	Damaged Objects
@@ -149,17 +149,6 @@ type Report struct {
 
 // Done reports whether To holds everything that the pass saw and the company is owed, but for what was lost before.
 func (r Report) Done() bool { return r.Damaged.Count == 0 && r.Failed.Count == 0 }
-
-// Amount is how much there is of something.
-type Amount struct {
-	Objects int
-	Bytes   int64
-}
-
-func (a *Amount) add(objects int, bytes int64) {
-	a.Objects += objects
-	a.Bytes += bytes
-}
 
 // Objects is how many objects there are of a kind, and the first [Shown] of them.
 type Objects struct {
@@ -359,12 +348,12 @@ func fits(i objstore.Info, size int64, digest objstore.Hash) bool {
 
 // hand counts what To holds of a window, and hands the copiers the rest with the rows that name it.
 func (p *pass) hand(ctx context.Context, window map[string]found, lacking chan<- object) error {
-	var held Amount
+	var held objstore.Amount
 	var lacks, differs []string
 	for name, f := range window {
 		switch {
 		case f.held:
-			held.add(1, f.size)
+			held.Add(1, f.size)
 		case f.other != nil:
 			differs = append(differs, name)
 		default:
@@ -375,7 +364,7 @@ func (p *pass) hand(ctx context.Context, window map[string]found, lacking chan<-
 	// of its log, up to 8 MiB, and keeps it in memory for ten seconds. In any other order it would soon hold most of them.
 	slices.Sort(lacks)
 	slices.Sort(differs)
-	p.note(func(r *Report) { r.Held.add(held.Objects, held.Bytes) })
+	p.note(func(r *Report) { r.Held.Add(held.Objects, held.Bytes) })
 	for names := range slices.Chunk(lacks, objstore.WalkPage) {
 		rows, _, err := p.named(ctx, names, false)
 		if err != nil {
@@ -419,7 +408,7 @@ func (p *pass) settle(ctx context.Context, window map[string]found, differs []st
 					return err
 				}
 			case row != nil, whole && readable(name):
-				p.note(func(r *Report) { r.Held.add(1, other.Size) })
+				p.note(func(r *Report) { r.Held.Add(1, other.Size) })
 			default:
 				p.note(func(r *Report) { r.Failed.add(Object{Name: name, Why: errUnsettled}) })
 			}
@@ -470,7 +459,7 @@ func (p *pass) bring(ctx context.Context, o object) error {
 		case unstored != nil:
 			return p.failed(ctx, o, unstored)
 		case unread == nil:
-			p.answered(func(r *Report) { r.Copied.add(1, size) })
+			p.answered(func(r *Report) { r.Copied.Add(1, size) })
 			return nil
 		case errors.Is(unread, objstore.ErrCorrupt):
 			o.why = unread
