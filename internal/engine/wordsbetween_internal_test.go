@@ -38,7 +38,6 @@ import (
 // there was no room for; or build the service without the lookup.
 func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 	t.Parallel()
-	config.RunEmailInTests()
 	now := time.Now().UTC()
 	untold := types.WithWords(nil, "cto", types.WordsUntold)
 	ran := func(turn string, began time.Time, whom *types.WorkingFor) sandbox.PendingRun {
