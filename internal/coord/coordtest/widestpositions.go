@@ -851,7 +851,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	most := coord.FilesAmount{Files: math.MaxInt64, Bytes: math.MaxInt64}
 	moved := coord.FilesMove{Of: math.MaxUint64, Record: math.MaxUint64, Since: widestAt,
 		Waits: escaped(coord.MaxFilesMoveWaitsBytes/6) + plain(coord.MaxFilesMoveWaitsBytes%6),
-		Pass: &coord.FilesPass{Record: math.MaxUint64, Held: most, Copied: most, Total: math.MaxInt64, Damaged: some, Failed: some,
+		Pass: &coord.FilesPass{Record: math.MaxUint64, Held: most, Copied: most, Damaged: some, Failed: some,
 			Lost: some, Ended: widestAt},
 		Node: plain(coord.MaxNodeIDBytes), At: widestAt}
 	add(PositionsWidest{Class: coord.FilesMoveClass, Key: coord.FilesMoveKey(),

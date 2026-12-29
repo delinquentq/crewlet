@@ -17,7 +17,7 @@ func movedTo(h *fleetHarness, version, of uint64, node string) coord.FilesMove {
 	return coord.FilesMove{Of: 1<<53 + 1, Record: of, Done: true, Since: h.now(), Waits: "a <member> is away", GoesBy: true,
 		Node: node, At: h.now().Add(time.Second), Version: version,
 		Pass: &coord.FilesPass{Record: of, Held: coord.FilesAmount{Files: 1, Bytes: 1<<53 + 1}, Copied: coord.FilesAmount{Files: 2, Bytes: 3},
-			Total: 1<<53 + 3, Damaged: coord.FilesFound{Count: 2, First: []string{"ENG/plan.md", "ENG/<b>.md"}},
+			Damaged: coord.FilesFound{Count: 2, First: []string{"ENG/plan.md", "ENG/<b>.md"}},
 			Failed: coord.FilesFound{Count: 9, First: []string{"ENG/c.md"}}, Lost: coord.FilesFound{Count: 1, First: []string{"ENG/d.md"}},
 			Ended: h.now().Add(-time.Minute)}}
 }

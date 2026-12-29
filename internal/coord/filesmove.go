@@ -50,11 +50,9 @@ type FilesPass struct {
 	// Record is the version of the record of where they are that it goes by ([ObjectBackends.Version]).
 	Record uint64 `json:"record"`
 
-	// Held is what was there already, and Copied what it brought. Total is about how many bytes the company's rows name in
-	// all, 0 where nobody could say.
+	// Held is what was there already, and Copied what it brought. About how many there are in all says [StorageCount].
 	Held   FilesAmount `json:"held"`
 	Copied FilesAmount `json:"copied"`
-	Total  int64       `json:"total_bytes"`
 
 	// Damaged is what no store gives back whole, Failed what couldn't be copied, and Lost what no store had any more.
 	Damaged FilesFound `json:"damaged"`
