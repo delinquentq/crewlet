@@ -174,7 +174,11 @@ func TestANodeSaysWhatKeepsItFromTheNextStore(t *testing.T) {
 			}
 			told := toldEntry(t, next)
 			recordFiles(t, fleet, coord.ObjectBackends{In: first, Next: &told})
-			e.backends = &Backends{Fleet: fleet, Objects: filesIn(t, fleet, aStore{e.boot.Store.Objects, memobj.New()}, aStore{next, memobj.New()})}
+			files := filesIn(t, fleet, aStore{e.boot.Store.Objects, memobj.New()}, aStore{next, memobj.New()})
+			follows := startRunning(t.Context(), func(ctx context.Context) { files.Run(ctx, func() {}) })
+			t.Cleanup(follows.stop)
+			waitFor(t, "the node to open the next store", func() bool { return len(files.State().Unopened) == 0 })
+			e.backends = &Backends{Fleet: fleet, Objects: files}
 			e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, e.budgetWith(next)) - tc.short, from: "/sys/fs/cgroup/memory.max"})
 			is := e.filesStatus().Unopened
 			if tc.says == "" {
