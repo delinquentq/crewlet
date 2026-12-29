@@ -115,7 +115,7 @@ func (e *Engine) declinesRemovals(ctx context.Context) declineReason {
 // stopNodeRemovals ends it, waiting out a look in flight. Nil-safe.
 func (e *Engine) stopNodeRemovals() {
 	if d := e.nodeRemovals; d != nil {
-		d.stop()
+		d.loop.stop()
 		e.nodeRemovals = nil
 	}
 }

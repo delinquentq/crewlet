@@ -60,7 +60,7 @@ type objectStore struct {
 	collectorStopped bool
 
 	// counter is the storage count's loop ([Engine.startStorageCount]) and
-	// mover the duty that moves the files ([Engine.startFilesMove]), both
+	// mover the duty that moves the files ([Engine.filesMoveOver]), both
 	// started and stopped with the collector, over the same estates.
 	counter *loop
 	mover   *filesMoveDuty
@@ -301,9 +301,10 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	})
 	o.counter = e.startStorageCount(ctx, refs)
 	if e.backends.Objects != nil {
-		if o.mover, err = e.startFilesMove(ctx, every, copies); err != nil {
+		if o.mover, err = e.filesMoveOver(every, copies); err != nil {
 			return err
 		}
+		o.mover.start(ctx)
 	}
 	return nil
 }

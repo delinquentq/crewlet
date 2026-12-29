@@ -70,16 +70,16 @@ type wakeful struct {
 func newWakeful() *wakeful { return &wakeful{due: make(chan struct{}, 1)} }
 
 // startWakeful has w run run as [startLoop] does, and at once whenever a record that watch gives has changed ([watchRecords], which calls
-// them name in the log). A change that it misses is found once the wait is over. Each of also is called then too.
+// them name in the log), of which tells hears too, nil for nobody. A change that it misses is found once the wait is over.
 func startWakeful[U any](ctx context.Context, w *wakeful, name string, watch func(context.Context) (<-chan U, error), marker func(U) bool,
-	run func(context.Context) time.Duration, also ...func()) {
+	run func(context.Context) time.Duration, tells func()) {
 
 	w.loop = startLoop(ctx, w.wait, run)
 	w.watch = startRunning(ctx, func(ctx context.Context) {
 		watchRecords(ctx, name, watch, marker, func(context.Context, U) {
 			w.wake()
-			for _, tell := range also {
-				tell()
+			if tells != nil {
+				tells()
 			}
 		})
 	})

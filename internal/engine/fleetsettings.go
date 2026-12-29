@@ -366,7 +366,7 @@ func (e *Engine) startFleetSettings(ctx context.Context) {
 					"the streams stay as they are until a node can look")
 			}
 			return next
-		})
+		}, nil)
 	e.fleetSettings = f
 }
 

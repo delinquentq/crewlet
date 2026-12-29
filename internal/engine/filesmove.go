@@ -78,10 +78,9 @@ type filesMoveDuty struct {
 	loop   *wakeful
 }
 
-// startFilesMove has this node look from now on, over refs, all that names the company's files, of which copies are those that
-// go by this node's copy of a log. It is held by the caller's lock and stopped with the collector
-// ([Engine.stopObjectCollector]): a pass pins the estate as that one's do.
-func (e *Engine) startFilesMove(ctx context.Context, refs collect.References, copies []string) (*filesMoveDuty, error) {
+// filesMoveOver is this node's part in it, over refs, all that names the company's files, of which copies are those that go by
+// this node's copy of a log.
+func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*filesMoveDuty, error) {
 	f := &filesMoveDuty{claim: e.workerDuty(filesMoveDutyName, filesMoveDutyTTL), records: e.backends.Fleet, node: e.id,
 		now: func() time.Time { return coord.CutAt(e.FleetTime()) }, raises: &e.fleetSettingsRaised, loop: newWakeful()}
 	var declined dutyDecline
@@ -99,8 +98,14 @@ func (e *Engine) startFilesMove(ctx context.Context, refs collect.References, co
 		Changed: f.loop.wake}); err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
 	}
+	return f, nil
+}
+
+// start has it look from now on, until [filesMoveDuty.stop]: beside the collector ([Engine.stopObjectCollector]), since a pass
+// pins the estate as that one's do.
+func (f *filesMoveDuty) start(ctx context.Context) {
 	said := ""
-	startWakeful(ctx, f.loop, "fleet_settings", f.records.WatchFleetSettings, func(u coord.FleetSettingsUpdate) bool { return u.Current },
+	startWakeful(ctx, f.loop, "files_move", f.records.WatchFleetSettings, func(u coord.FleetSettingsUpdate) bool { return u.Current },
 		func(ctx context.Context) time.Duration {
 			next, err := f.look(ctx)
 			if ctx.Err() == nil {
@@ -108,8 +113,7 @@ func (e *Engine) startFilesMove(ctx context.Context, refs collect.References, co
 					"the company's files stay as they are until a node can look")
 			}
 			return next
-		})
-	return f, nil
+		}, nil)
 }
 
 // stop ends it, and what it copies. Nil-safe.
@@ -428,8 +432,8 @@ func (e *Engine) filesHindered(ctx context.Context, wish coord.ObjectBackend) (s
 		return "how much room the files need isn't known yet: a node counts them each minute", nil
 	}
 	bucket, _, err := askBriefly(ctx, func(ctx context.Context) (jetstream.FleetStream, bool, error) {
-		stream, err := broker.FleetStream(ctx, natsobj.Stream)
-		return stream, err == nil, err
+		stream, unread := broker.FleetStream(ctx, natsobj.Stream)
+		return stream, unread == nil, unread
 	})
 	if err != nil {
 		return "how much the broker's bucket may take can't be told: " + err.Error(), nil
