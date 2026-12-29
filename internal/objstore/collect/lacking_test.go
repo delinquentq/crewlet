@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // lacking is the files whose objects in lacks by h's rows and more, and whether every row was read.
@@ -70,6 +72,62 @@ func TestWhatAStoreLacksOfWhatTheRowsName(t *testing.T) {
 				t.Errorf("the store lacks %q, with every row read: %v; want %q", files, whole, want)
 			}
 		})
+	}
+}
+
+// becoming is a source whose rows are read only once what waited to be one of them has left the records.
+type becoming struct {
+	*fakeSource
+	gone bool
+}
+
+func (b *becoming) Barrier(ctx context.Context) (statelog.Position, error) {
+	b.gone = true
+	return b.fakeSource.Barrier(ctx)
+}
+
+// WHAT A COORDINATION RECORD NAMES COUNTS BESIDE THE ROWS, by its key alone: once, where a row has come to name it too, and also where it is
+// becoming a row just then. Records that don't answer are never none.
+//
+// Mutations: go by the rows alone; ask for the records once the rows were read; hand an object on for each that names it; take no answer for
+// no records; hand on what the store has.
+func TestWhatAStoreLacksOfWhatTheRecordsName(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	kept, waits, both := h.put("kept"), objstore.KeyAt(time.Now()), h.file("both.md", "both").Key
+	if err := h.store.Delete(t.Context(), both); err != nil {
+		t.Fatal(err)
+	}
+	rows := &becoming{fakeSource: h.source}
+	named := func(context.Context) ([]objstore.Key, error) {
+		if rows.gone {
+			return nil, nil
+		}
+		return []objstore.Key{kept, waits, both}, nil
+	}
+	var lacks []objstore.Reference
+	whole, err := References{rows, Records("waiting", named), Records("again", named)}.Lacking(t.Context(), h.backend,
+		func(ref objstore.Reference) error {
+			lacks = append(lacks, ref)
+			return nil
+		})
+	keys := make([]objstore.Key, 0, len(lacks))
+	for _, ref := range lacks {
+		keys = append(keys, ref.Object.Key)
+		if ref.Object.Hash != "" {
+			t.Errorf("%s is said to be %s, which no record says", ref.Object.Key, ref.Object.Hash)
+		}
+	}
+	slices.SortFunc(keys, objstore.Key.Compare)
+	want := []objstore.Key{waits, both}
+	slices.SortFunc(want, objstore.Key.Compare)
+	if err != nil || !whole || !slices.Equal(keys, want) {
+		t.Errorf("the store lacks %v, with every row read: %v (%v); want %v", keys, whole, err, want)
+	}
+	silent := errors.New("the coordination store is away")
+	if _, err = (References{h.source, Records("waiting", func(context.Context) ([]objstore.Key, error) { return nil, silent })}).Lacking(
+		t.Context(), h.backend, func(objstore.Reference) error { return nil }); !errors.Is(err, silent) {
+		t.Errorf("without a word from the records it answers %v", err)
 	}
 }
 

@@ -15,7 +15,7 @@
 //
 // A LISTING MAY LEAVE OUT WHAT ITS STORE HOLDS, and every later one the same: a gateway that counts wrong, a policy that
 // hides a part. So before a store is let go the rows are asked what the one that the files went to lacks of all that they
-// name, and that is copied by its name ([Options.Proves]). What has no row by then only the listings can show.
+// name, and that is copied by its name ([Options.Proves]). What nothing names by then only the listings can show.
 //
 // # The order of a move
 //
@@ -103,8 +103,9 @@ type Rows interface {
 	Named(ctx context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error)
 
 	// Lacking hands found each object that a row names, that the company is owed and that in doesn't hold as the row says, by
-	// rows no older than the logs were as it was asked: each once, one after the other, until found answers an error, which it
-	// answers then. unread is what it can't read of what may name an object, in a sentence's words, "" for nothing.
+	// rows no older than the logs were as it was asked, and without a hash each that something else than a row names and in
+	// doesn't have: each once, one after the other, until found answers an error, which it answers then. unread is what it
+	// can't read of what may name an object, in a sentence's words, "" for nothing.
 	Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (unread string, err error)
 }
 
@@ -274,8 +275,12 @@ func (p *pass) copying(ctx context.Context, end context.CancelCauseFunc, find fu
 // prove hands the copiers what the rows name and To doesn't give. ONCE NOTHING ELSE IS LEFT TO BRING: what a store didn't give
 // before would be found again, and counted twice.
 func (p *pass) prove(ctx context.Context, lacking chan<- object) error {
-	unread, err := p.rows.Lacking(ctx, p.to.Backend, func(row objstore.Reference) error {
-		return give(ctx, lacking, object{name: row.Object.Key.Name(), owed: &row, asked: true})
+	unread, err := p.rows.Lacking(ctx, p.to.Backend, func(ref objstore.Reference) error {
+		o := object{name: ref.Object.Key.Name(), asked: true}
+		if ref.Object.Hash != "" {
+			o.owed = &ref
+		}
+		return give(ctx, lacking, o)
 	})
 	if err != nil {
 		return fmt.Errorf("objstore/move: ask the rows what the store lacks that the files went to: %w", err)

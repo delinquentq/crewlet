@@ -330,10 +330,37 @@ func (r References) Named(ctx context.Context, among []objstore.Key, current boo
 // once, with one of the rows that name it. It reports whether every one of those rows was read, no older than the logs were
 // as it was asked. It asks in as an audit does ([Collector.Audit]) and tells nobody else what it found, since in may be a
 // store that no file is read from yet. An error that found answers ends the walk, and found isn't called again then.
+//
+// WHAT A COORDINATION RECORD NAMES ([Records]) AND in DOESN'T HAVE COMES FIRST, by its key alone: before the tables are
+// pinned, for [References.recordsRead]'s reason.
 func (r References) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (bool, error) {
 	store, err := objstore.NewStore(in)
 	if err != nil {
 		return false, err
+	}
+	handed := map[objstore.Key]bool{}
+	for _, s := range r {
+		records, ok := s.(recordSource)
+		if !ok {
+			continue
+		}
+		read, unread := records.read(ctx)
+		if unread != nil {
+			return false, fmt.Errorf("objstore/collect: read the records of %s: %w", s.Name(), unread)
+		}
+		for _, key := range slices.SortedFunc(maps.Keys(read.held), objstore.Key.Compare) {
+			if handed[key] {
+				continue
+			}
+			_, err = store.Stat(ctx, key)
+			if errors.Is(err, objstore.ErrNotFound) {
+				handed[key] = true
+				err = found(objstore.Reference{Object: objstore.Object{Key: key}})
+			}
+			if err != nil {
+				return false, err
+			}
+		}
 	}
 	c, err := New(Options{Store: store, References: r})
 	if err != nil {
@@ -342,7 +369,7 @@ func (r References) Lacking(ctx context.Context, in objstore.Backend, found func
 	ctx, end := context.WithCancelCause(ctx)
 	defer end(nil)
 	c.found = func(ref objstore.Reference) {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || handed[ref.Object.Key] {
 			return
 		}
 		if why := found(ref); why != nil {

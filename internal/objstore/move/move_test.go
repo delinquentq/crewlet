@@ -138,6 +138,7 @@ type rows struct {
 	unseen map[objstore.Key]bool // by a read that needn't be current
 	broken bool                  // whether some row can't be read
 	unread string                // what else can't be that may name one
+	others []objstore.Key        // what something else names
 	fails  error
 	asked  int // how often what a store lacks was
 }
@@ -165,6 +166,14 @@ func (r *rows) Lacking(ctx context.Context, in objstore.Backend, found func(objs
 			continue
 		}
 		if err := found(row); err != nil {
+			return "", err
+		}
+	}
+	for _, k := range r.others {
+		if _, err := in.Stat(ctx, k.Name()); err == nil {
+			continue
+		}
+		if err := found(objstore.Reference{Object: objstore.Object{Key: k}}); err != nil {
 			return "", err
 		}
 	}
@@ -776,6 +785,26 @@ func TestWhatAListingLeavesOutIsCopiedByItsName(t *testing.T) {
 	}
 	want := map[string]string{listed: "the plan", hidden: "in no listing", stray: "a stray"}
 	if got := contents(t, c.to); !maps.Equal(got, want) {
+		t.Errorf("the store they go to holds %q, want %q", got, want)
+	}
+}
+
+// WHAT SOMETHING ELSE THAN A ROW NAMES IS COPIED TOO, as its store says that it is, and what no store has of that holds nothing up: the company
+// is owed a file by its row.
+//
+// Mutations: leave it out; hold it to a hash that nobody said; wait for what no store has, or call it lost.
+func TestWhatIsNamedByNoRowIsCopiedByItsName(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.proves = true
+	waits, gone := c.key(), c.key()
+	c.hold(c.at, waits.Name(), "a memory that waits")
+	c.at.hidden = map[string]bool{waits.Name(): true}
+	c.rows.others = []objstore.Key{waits, gone}
+	if r := c.done(10); r.Copied.Objects != 1 || !r.Proven || r.Left != 1 || r.Lost.Count != 0 {
+		t.Errorf("the pass = %+v, want the one copied and nothing lost", r)
+	}
+	if got, want := contents(t, c.to), map[string]string{waits.Name(): "a memory that waits"}; !maps.Equal(got, want) {
 		t.Errorf("the store they go to holds %q, want %q", got, want)
 	}
 }
