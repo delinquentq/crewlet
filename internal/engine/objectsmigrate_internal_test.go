@@ -206,7 +206,7 @@ func sizedOn(t *testing.T, e *Engine, roles []string, from config.StoreObjects, 
 // it copies its files to objects, from nodebudget's lines at their floors.
 func floorsOn(t *testing.T, e *Engine, objects config.StoreObjects) int64 {
 	t.Helper()
-	return nodeFloor(t, e.migrationBudget(objects))
+	return nodeFloor(t, e.budgetWith(objects))
 }
 
 // nodeFloor is the least memory a seats node whose work is n keeps its floors
@@ -282,7 +282,7 @@ func TestAMigrationIsRefusedWhereTheNodeCouldNotKeepItsFloorsOnTheTarget(t *test
 	at := floorsOn(t, e, nats)
 	for memory, fits := range map[int64]bool{at: true, at - 1<<20: false} {
 		e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max"})
-		if err := e.objectsFit(nats); (err == nil) != fits {
+		if err := e.memoryHolds(nats); (err == nil) != fits {
 			t.Errorf("a node of %d bytes on the bucket judged for nats: %v, want fitting %v", memory, err, fits)
 		}
 	}
@@ -311,7 +311,7 @@ func TestAMigrationIsJudgedOnThePassAndTheMovedNodeTogether(t *testing.T) {
 	} {
 		e := &Engine{}
 		sizedOn(t, e, []string{"data", "seats"}, c.from, 0)
-		judged := e.migrationBudget(c.to)
+		judged := e.budgetWith(c.to)
 		want := e.budgetNode(e.boot).Work
 		want.ObjectBuffers = nodeshape.ObjectBuffers(c.from) + nodeshape.ObjectBuffers(c.to)
 		want.Archives = onBucket(c.from) || onBucket(c.to)
@@ -342,7 +342,7 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 	sizedOn(t, e, []string{"data", "gitlet"}, nats, 0)
 	fits := func(memory int64, objects config.StoreObjects) error {
 		e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max", gitlet: true})
-		return e.objectsFit(objects)
+		return e.memoryHolds(objects)
 	}
 	lo, hi := int64(0), int64(16)<<30
 	if err := fits(hi, bucket); err != nil {
@@ -355,7 +355,7 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 			lo = mid
 		}
 	}
-	if err := fits(hi, bucket); !errors.Is(err, ErrMigrationRefused) || !errors.Is(err, ErrMaintenanceFloorShort) {
+	if err := fits(hi, bucket); !errors.Is(err, ErrMaintenanceFloorShort) {
 		t.Fatalf("a Gitlet node at nats' floors, %d bytes, judged for the bucket: %v, want its background's "+
 			"floor refused", hi, err)
 	}

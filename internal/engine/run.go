@@ -526,6 +526,8 @@ type Engine struct {
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// filesSigned is what [Engine.signedUntil] stamped last.
+	filesSigned atomic.Pointer[signedStamp]
 	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
 	// the node keeps for one ([Engine.roomForQuestion]).
 	questionOnLine atomic.Bool
