@@ -36,11 +36,16 @@ func (g *gate) Put(ctx context.Context, name string, r io.Reader, m objstore.Put
 	return g.Backend.Put(ctx, name, r, m)
 }
 
-// nobodys is rows that name nothing.
-type nobodys struct{}
+// nobodys is rows that name nothing, and how often they were asked what a store lacks.
+type nobodys struct{ asked atomic.Int32 }
 
-func (nobodys) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]objstore.Reference, bool, error) {
+func (*nobodys) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]objstore.Reference, bool, error) {
 	return nil, true, nil
+}
+
+func (n *nobodys) Lacking(context.Context, objstore.Backend, func(objstore.Reference) error) (string, error) {
+	n.asked.Add(1)
+	return "", nil
 }
 
 // moving is a company whose files are on their way from a to b, closed or not, with somebody who moves them.
@@ -49,6 +54,7 @@ type moving struct {
 	fleet   *coordmemory.Fleet
 	from    *memobj.Backend
 	to      *gate
+	rows    nobodys
 	kept    objstore.Kept
 	nodes   error // why nobody can say which nodes run
 	changed int
@@ -76,7 +82,7 @@ func newMoving(t *testing.T, said string, files int) (*moving, *move.Mover) {
 }
 
 func (m *moving) config() move.Config {
-	return move.Config{Records: m.fleet, Rows: nobodys{}, Name: nameOf, Now: time.Now, Kept: func() objstore.Kept { return m.kept },
+	return move.Config{Records: m.fleet, Rows: &m.rows, Name: nameOf, Now: time.Now, Kept: func() objstore.Kept { return m.kept },
 		Changed: func() { m.changed++ }, Nodes: func(context.Context) ([]move.Node, error) {
 			return []move.Node{{Name: "node-a", Says: &m.says}}, m.nodes
 		}}
@@ -191,6 +197,35 @@ func TestAPassEndsWithTheRecordItBeganAt(t *testing.T) {
 		}
 		if at := look(); at.Write == nil || m.is() != "b" {
 			t.Errorf("after one that wasn't: %+v, and the record says %s", at, m.is())
+		}
+	})
+}
+
+// THE ROWS ARE ASKED BY THE PASS AFTER WHICH THE OTHER STORES ARE LET GO, which is one that began once they were closed: what is put there
+// while one goes ahead of it nobody has asked for.
+//
+// Mutations: have each pass ask; have none.
+func TestTheRowsAreAskedByTheLastPass(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m, mover := newMoving(t, "b, a", 1)
+		m.says.Puts = 1
+		close(m.to.open)
+		for _, step := range []struct {
+			is    string
+			asked int32
+		}{{"b, a", 0}, {"b, a (closed)", 1}} {
+			if m.is() != step.is {
+				m.writes(step.is)
+			}
+			at, err := mover.Look(t.Context(), entry("b"))
+			synctest.Wait()
+			if n := m.rows.asked.Load(); err != nil || !at.Pass || n != step.asked {
+				t.Errorf("as the record says %s: %+v, %v, and the rows were asked %d times, want %d", step.is, at, err, n, step.asked)
+			}
+		}
+		if _, err := mover.Look(t.Context(), entry("b")); err != nil || m.is() != "b" || m.changed != 2 {
+			t.Errorf("after it the record says %s, %v, and %d passes were over", m.is(), err, m.changed)
 		}
 	})
 }

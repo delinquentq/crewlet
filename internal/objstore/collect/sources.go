@@ -326,6 +326,37 @@ func (r References) Named(ctx context.Context, among []objstore.Key, current boo
 	return all, complete, nil
 }
 
+// Lacking hands found each object that a REQUIRED row names and that in doesn't hold as the row says, or doesn't answer for:
+// once, with one of the rows that name it. It reports whether every one of those rows was read, no older than the logs were
+// as it was asked. It asks in as an audit does ([Collector.Audit]) and tells nobody else what it found, since in may be a
+// store that no file is read from yet. An error that found answers ends the walk, and found isn't called again then.
+func (r References) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (bool, error) {
+	store, err := objstore.NewStore(in)
+	if err != nil {
+		return false, err
+	}
+	c, err := New(Options{Store: store, References: r})
+	if err != nil {
+		return false, err
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	c.found = func(ref objstore.Reference) {
+		if ctx.Err() != nil {
+			return
+		}
+		if why := found(ref); why != nil {
+			end(why)
+		}
+	}
+	var report AuditReport
+	_, err = c.audit(ctx, &report)
+	if err != nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
+	return report.Completed, err
+}
+
 // walks is a keyset walk of each of tables for pass, each page read through
 // the estate no earlier than at.
 func (s *tableSource) walks(tables []objstore.ReferenceTable, pass objstore.Pass,

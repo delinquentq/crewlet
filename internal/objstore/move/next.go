@@ -68,8 +68,10 @@ type Step struct {
 	// Pass is whether a pass is to be under way from Also into In, as the record stands.
 	Pass bool
 
-	// Waits is what the files don't go on without, "" for nothing.
-	Waits string
+	// Waits is what the files don't go on without, "" for nothing, and GoesBy whether that is over by itself before long, so
+	// that nobody has to see to it.
+	Waits  string
+	GoesBy bool
 }
 
 // Next is what comes next of the move that l is a look at. It goes by nothing else, so it doesn't matter who looks, nor
@@ -102,14 +104,15 @@ func Next(l Look) (Step, error) {
 		}
 		// WHAT IS UNDER WAY GOES ON until then, or two stores would be needed for as long as one node can't open a third.
 		step := l.empty()
-		step.Waits = waits
+		step.Waits, step.GoesBy = waits, false
 		return step, nil
 	}
 	step := l.empty()
 	switch {
 	case step.Waits != "":
 	case at < 0:
-		step.Waits = fmt.Sprintf("the files are in as many object stores as they may be, and all go into %s first", l.called(r.In))
+		step.Waits, step.GoesBy = fmt.Sprintf("the files are in as many object stores as they may be, and all go into %s first",
+			l.called(r.In)), true
 	case len(r.Also) == 0:
 		step.Waits = l.unopened(wish)
 	}
@@ -152,15 +155,15 @@ func (l Look) empty() Step {
 	case !r.Closed:
 		// CLOSED AS SOON AS NOBODY WOULD HAVE TO PUT A FILE AGAIN FOR IT, whatever was copied by then: one pass that begins
 		// afterwards is all there needs to be. Until then one goes on ahead.
-		waits := l.late()
+		waits, goesBy := l.late()
 		if waits == "" {
 			r.Closed = true
 			return Step{Write: &r}
 		}
-		return Step{Pass: last == nil, Waits: waits}
+		return Step{Pass: last == nil, Waits: waits, GoesBy: goesBy}
 	case last == nil:
 		return Step{Pass: true}
-	case last.Err == nil && last.Report.Done():
+	case last.Err == nil && last.Report.Done() && last.Report.Proven:
 		r.Also, r.Closed = nil, false
 		return Step{Write: &r}
 	}
@@ -214,8 +217,9 @@ func (l Look) unopened(name string) string {
 	return ""
 }
 
-// late is what may still put a file into a store that is being left, "" for nothing. Such a one would have to be put again.
-func (l Look) late() string {
+// late is what may still put a file into a store that is being left, "" for nothing, and whether that is over by itself
+// ([Step.GoesBy]). Such a file would have to be put again.
+func (l Look) late() (waits string, goesBy bool) {
 	hear, others := l.hears()
 	puts, signed := 0, false
 	for _, n := range hear {
@@ -224,13 +228,13 @@ func (l Look) late() string {
 	}
 	switch {
 	case len(others) > 0:
-		return fmt.Sprintf("whether %s still puts files where they were isn't known yet", words.AndMore(others, namesSaid))
+		return fmt.Sprintf("whether %s still puts files where they were isn't known yet", words.AndMore(others, namesSaid)), false
 	case puts > 0:
-		return words.Count(puts, "upload is", "uploads are") + " still going where the files were"
+		return words.Count(puts, "upload is", "uploads are") + " still going where the files were", true
 	case signed:
-		return "a browser may still upload a file where they were, for an hour at most"
+		return "a browser may still upload a file where they were, for an hour at most", true
 	}
-	return ""
+	return "", false
 }
 
 // why is what kept the pass from bringing everything.
@@ -242,6 +246,8 @@ func (p Passed) why() string {
 	case damaged.Count > 0:
 		return fmt.Sprintf("no object store gives %s back whole: restore from a backup or upload again what the company needs, and "+
 			"delete the rest", damaged.said())
+	case failed.Count == 0:
+		return "whether every file is there can't be told: " + p.Report.Unread
 	}
 	return fmt.Sprintf("%s couldn't be copied: %v", failed.said(), failed.First[0].Why)
 }

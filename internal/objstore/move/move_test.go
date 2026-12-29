@@ -34,6 +34,7 @@ type store struct {
 	onStat  func(name string, i objstore.Info) (objstore.Info, error)
 	reorder func([]objstore.Info)
 	undated map[string]bool
+	hidden  map[string]bool // what no listing says anything of
 }
 
 func newStore() *store { return &store{Backend: memobj.New()} }
@@ -98,10 +99,10 @@ func (s *store) ListRange(ctx context.Context, after, through string, visit func
 	return nil
 }
 
-// hiding leaves out what the store has no date for, which [store.dated] then says.
+// hiding leaves out what is hidden, and what the store has no date for, which [store.dated] then says.
 func (s *store) hiding(visit func(objstore.Info) error) func(objstore.Info) error {
 	return func(i objstore.Info) error {
-		if s.undated[i.Name] {
+		if s.undated[i.Name] || s.hidden[i.Name] {
 			return nil
 		}
 		s.mu.Lock()
@@ -136,7 +137,9 @@ type rows struct {
 	named  map[objstore.Key]objstore.Reference
 	unseen map[objstore.Key]bool // by a read that needn't be current
 	broken bool                  // whether some row can't be read
+	unread string                // what else can't be that may name one
 	fails  error
+	asked  int // how often what a store lacks was
 }
 
 func (r *rows) Named(_ context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error) {
@@ -152,11 +155,28 @@ func (r *rows) Named(_ context.Context, among []objstore.Key, current bool) (map
 	return named, !r.broken, r.fails
 }
 
+// Lacking asks in for each by its name, as the rows were when it was asked.
+func (r *rows) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (string, error) {
+	r.asked++
+	named := maps.Clone(r.named)
+	for _, k := range slices.SortedFunc(maps.Keys(named), objstore.Key.Compare) {
+		row := named[k]
+		if i, err := in.Stat(ctx, k.Name()); err == nil && fits(i, row.Object.Size, row.Object.Hash) {
+			continue
+		}
+		if err := found(row); err != nil {
+			return "", err
+		}
+	}
+	return r.unread, r.fails
+}
+
 // company is a store that its files are in, one that they go to, and its rows.
 type company struct {
 	t      *testing.T
 	at, to *store
 	rows   *rows
+	proves bool // whether a pass asks the rows
 	next   int
 }
 
@@ -206,7 +226,7 @@ func (c *company) pass(n int, more ...objstore.Backend) (Report, error) {
 
 func (c *company) over(ctx context.Context, n int, to objstore.Backend, from ...objstore.Backend) (Report, error) {
 	c.t.Helper()
-	p, err := newPass(Options{From: from, To: to, Rows: c.rows})
+	p, err := newPass(Options{From: from, To: to, Rows: c.rows, Proves: c.proves})
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -734,6 +754,118 @@ func TestRowsThatCantBeReadEndThePass(t *testing.T) {
 	c.rows.fails = errors.New("the database is closed")
 	if r, err := c.pass(10); !errors.Is(err, c.rows.fails) || r.Copied.Objects != 0 {
 		t.Errorf("the pass = %+v, %v; want the rows' failure", r, err)
+	}
+}
+
+// WHAT A LISTING LEAVES OUT IS COPIED BY ITS NAME, where a row names it, by the pass that is told to ask for that. One that goes ahead of it
+// asks no rows.
+//
+// Mutations: ask nothing; ask in each pass; ask before the rest is copied, or count again what it copied.
+func TestWhatAListingLeavesOutIsCopiedByItsName(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	listed, hidden := c.file("team/plan.md", "the plan"), c.file("team/other.md", "in no listing")
+	c.at.hidden = map[string]bool{hidden: true}
+	if r := c.done(10); r.Copied.Objects != 1 || r.Proven || c.rows.asked != 0 {
+		t.Errorf("one that goes ahead = %+v, and the rows were asked %d times what the store lacks", r, c.rows.asked)
+	}
+	c.proves = true
+	stray := c.stray("a stray")
+	if r := c.done(10); r.Held.Objects != 1 || r.Copied.Objects != 2 || !r.Proven || r.Unread != "" || r.Lost.Count != 0 || c.rows.asked != 1 {
+		t.Errorf("one that asks = %+v, and the rows were asked %d times; want both of them copied", r, c.rows.asked)
+	}
+	want := map[string]string{listed: "the plan", hidden: "in no listing", stray: "a stray"}
+	if got := contents(t, c.to); !maps.Equal(got, want) {
+		t.Errorf("the store they go to holds %q, want %q", got, want)
+	}
+}
+
+// WHAT A ROW NAMES AND NO STORE GIVES BACK IS SAID FOR WHAT IT IS. A store that has it damaged, or doesn't answer, may still be what it comes
+// back from, so that holds the move up. What none of them has was lost before, and there is nothing to wait for. And of a file that was deleted
+// meanwhile there is nothing to say.
+//
+// Mutations: wait for what no store has; count it as deleted; say of a deleted one that it was lost.
+func TestWhatARowNamesAndNoStoreGivesBack(t *testing.T) {
+	t.Parallel()
+	away := errors.New("the store is away")
+	for name, tc := range map[string]struct {
+		arrange                     func(c *company, name string)
+		damaged, lost, failed, left int
+		why                         error
+	}{
+		"it is damaged": {arrange: func(c *company, name string) { c.at.Corrupt(name, []byte("not that")) }, damaged: 1, why: objstore.ErrCorrupt},
+		"the store doesn't answer": {arrange: func(c *company, _ string) { c.at.onGet = func(string) error { return away } },
+			failed: 1, why: away},
+		"no store has it": {arrange: func(c *company, name string) { _ = c.at.Delete(c.t.Context(), name) }, lost: 1, why: objstore.ErrNotFound},
+		"it is deleted meanwhile": {arrange: func(c *company, _ string) {
+			c.at.onGet = func(name string) error {
+				clear(c.rows.named)
+				return c.at.Delete(context.Background(), name)
+			}
+		}, left: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newCompany(t)
+			c.proves = true
+			hidden := c.file("team/plan.md", "the plan")
+			c.at.hidden = map[string]bool{hidden: true}
+			tc.arrange(c, hidden)
+			r, err := c.pass(10)
+			if err != nil || r.Damaged.Count != tc.damaged || r.Lost.Count != tc.lost || r.Failed.Count != tc.failed || r.Left != tc.left ||
+				r.Gone != 0 || !r.Proven || r.Done() != (tc.damaged+tc.failed == 0) {
+				t.Fatalf("the pass = %+v, %v; want %d damaged, %d lost, %d failed and %d left", r, err, tc.damaged, tc.lost, tc.failed, tc.left)
+			}
+			for _, o := range slices.Concat(r.Damaged.First, r.Lost.First, r.Failed.First) {
+				if o.Name != hidden || o.NamedBy != "team/plan.md" || !errors.Is(o.Why, tc.why) {
+					t.Errorf("it says %+v, want %v of the plan", o, tc.why)
+				}
+			}
+		})
+	}
+}
+
+// THE ROWS ARE ASKED ONCE NOTHING ELSE IS LEFT TO COPY: what a store didn't give back before would be found again, and counted twice.
+func TestTheRowsAreAskedLast(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.proves = true
+	c.at.Corrupt(c.file("team/plan.md", "the plan"), []byte("not that"))
+	if r, err := c.pass(10); err != nil || r.Damaged.Count != 1 || r.Proven || c.rows.asked != 0 {
+		t.Errorf("with a damaged file the pass = %+v, %v, and the rows were asked %d times", r, err, c.rows.asked)
+	}
+}
+
+// A PASS PROVES NOTHING BY ROWS THAT IT CAN'T READ, and says which those are, or why it couldn't ask.
+//
+// Mutations: say that it did; leave out what can't be read; go on without them.
+func TestAPassProvesNothingByRowsItCantRead(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.file("team/plan.md", "the plan")
+	c.done(10)
+	c.proves, c.rows.unread = true, "a newer build's rows"
+	if r := c.done(10); r.Proven || r.Unread != c.rows.unread {
+		t.Errorf("the pass = %+v, want it to say what it can't read", r)
+	}
+	c.rows.fails = errors.New("the database is closed")
+	if r, err := c.pass(10); !errors.Is(err, c.rows.fails) || r.Proven {
+		t.Errorf("the pass = %+v, %v; want the rows' failure", r, err)
+	}
+}
+
+// WHAT ENDS A PASS ENDS ITS QUESTIONS TOO, and is what it answers.
+func TestAPassThatEndsAsksNoFurther(t *testing.T) {
+	t.Parallel()
+	c := newCompany(t)
+	c.proves = true
+	c.at.hidden = map[string]bool{}
+	for i := range 3 * failedInARow {
+		c.at.hidden[c.file("", fmt.Sprint(i))] = true
+	}
+	c.to.onPut = func(context.Context, string) error { return objstore.ErrFull }
+	if r, err := c.pass(10); !errors.Is(err, objstore.ErrFull) || r.Proven || r.Failed.Count > Copies {
+		t.Errorf("into a full store the pass = %+v, %v", r, err)
 	}
 }
 
