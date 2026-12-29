@@ -11,7 +11,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Disk | room for a year of emails, which may take [a fifth of the file store](../concepts/email.md#how-much-room-the-files-have). On the smallest disk that Crewlet starts on, with 14 GiB free, that is 0.5 GiB: 200 emails a day of 75 KB each fill it in about 5 weeks, and 10 of the largest, 25 MB each, fill the half that new writers have. While it is full, no email comes in |
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
-| Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers |
+| Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers. Claude Code or Pi has to run them, since only those two [leave a model no tool](../concepts/llm-backends.md#turning-the-web-off) |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
 ## In the dashboard or on the command line
@@ -53,7 +53,7 @@ email:
 - `contact` is where somebody turns when their email went wrong, so it can't be an agent's address.
 - `footer` stands below every email: your company's details and a link to your privacy notice. That notice should say that an AI reads and answers, and [who else sees the emails](#what-the-makers-of-the-models-see).
 - `postmaster` is the agent who reads what is written to `postmaster@` and `abuse@`.
-- `checks` names the two models, each an entry of `providers.llm` or a `fleet:`. The first reads every email. The second has to agree before one is refused.
+- `checks` names the two models, each an entry of `providers.llm` whose `harness` is `claude-code` or `pi`, or a `fleet:` of such entries. The first reads every email. The second has to agree before one is refused.
 - `never_send` is what must never leave, in your own words.
 
 [The reference](../getting-started/configuration.md#agents-email) has the bounds of each. Leave `enabled` out for now, and write the file into the settings with `crewlet config import company.yaml`.
