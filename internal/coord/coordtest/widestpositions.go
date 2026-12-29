@@ -845,6 +845,29 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	// HOW FAR THEY HAVE COME, as many of each kind named as there may be.
+	name := escaped(coord.MaxFilesNamedBytes/6) + plain(coord.MaxFilesNamedBytes%6)
+	some := coord.FilesFound{Count: math.MaxInt64, First: slices.Repeat([]string{name}, coord.MaxFilesNamed)}
+	most := coord.FilesAmount{Files: math.MaxInt64, Bytes: math.MaxInt64}
+	moved := coord.FilesMove{Of: math.MaxUint64, Record: math.MaxUint64, Since: widestAt,
+		Waits: escaped(coord.MaxFilesMoveWaitsBytes/6) + plain(coord.MaxFilesMoveWaitsBytes%6),
+		Pass: &coord.FilesPass{Record: math.MaxUint64, Held: most, Copied: most, Total: math.MaxInt64, Damaged: some, Failed: some,
+			Lost: some, Ended: widestAt},
+		Node: plain(coord.MaxNodeIDBytes), At: widestAt}
+	add(PositionsWidest{Class: coord.FilesMoveClass, Key: coord.FilesMoveKey(),
+		Bound: coord.SmallValueBytes, Record: moved,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetFilesMove(ctx, moved)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := moved
+			past.Waits += "a"
+			_, _, err := f.SetFilesMove(ctx, past)
+			return err
+		},
+	})
+
 	series := coord.UsageTotalsSeries{
 		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
 		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},
