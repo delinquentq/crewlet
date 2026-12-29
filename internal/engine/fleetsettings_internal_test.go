@@ -1031,7 +1031,7 @@ func TestAFleetWhoseStreamsNobodyListsIsSaid(t *testing.T) {
 		t.Errorf("an hour later the record is %+v, want it to stay %+v", again, since)
 	}
 	var raised statelog.Reading
-	f.raises.read(&config.Bootstrap{}, w.now, &raised)
+	f.raises.read(&config.Bootstrap{}, nil, w.now, &raised)
 	if len(raised.FleetSettingsWaiting) != 1 || raised.FleetSettingsWaiting[0].For != time.Hour {
 		t.Errorf("the holder raises %+v, want what waited for an hour", raised.FleetSettingsWaiting)
 	}

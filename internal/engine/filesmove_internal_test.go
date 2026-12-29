@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
@@ -724,10 +726,10 @@ func (b aBroker) FleetStream(_ context.Context, name string) (jetstream.FleetStr
 }
 
 // THE FILES GO TO THE BROKER ONLY WHERE ITS BUCKET HAS ROOM FOR THEM ALL, and whoever has to give it more reads how. What nobody can say yet is waited
-// for as well, never taken for room. A provider's bucket has whatever it needs.
+// for as well, never taken for room. Where there is no bucket yet it is the one that this node would make. A provider's has whatever it needs.
 //
 // Mutations: go by their bytes alone; take an unread count, or a broker that doesn't answer, for room; hold them to a limit that there is none of; hold a
-// provider's bucket to the broker's.
+// provider's bucket to the broker's; take a bucket that isn't there for one without a limit, or for one that can't be read.
 func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -735,22 +737,26 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 	for name, tc := range map[string]struct {
 		to     config.StoreObjects
 		broker queue.EventQueue
+		file   int64 // what this node's own gives the bucket
 		none   bool
 		silent bool
 		says   string
 	}{
-		"they just fit":         {to: onBroker, broker: aBroker{most: needs}},
-		"they just don't":       {to: onBroker, broker: aBroker{most: needs - 1}, says: "`crewlet fleet set store.objects.nats_max_bytes=16GiB`"},
-		"it takes whatever":     {to: onBroker, broker: aBroker{}},
-		"nobody counted them":   {to: onBroker, broker: aBroker{most: 100 * gib}, none: true, says: "isn't known yet"},
-		"no word of the count":  {to: onBroker, broker: aBroker{most: 100 * gib}, silent: true, says: "how much room the files need can't be told"},
-		"no word of the bucket": {to: onBroker, broker: aBroker{err: jetstream.ErrStreamNotFound}, says: "how much the broker's bucket may take can't be told"},
-		"to a provider's":       {to: bucketNamed("acme"), broker: aBroker{most: 1}, none: true},
+		"they just fit":             {to: onBroker, broker: aBroker{most: needs}},
+		"they just don't":           {to: onBroker, broker: aBroker{most: needs - 1}, says: "`crewlet fleet set store.objects.nats_max_bytes=16GiB`"},
+		"it takes whatever":         {to: onBroker, broker: aBroker{}},
+		"nobody counted them":       {to: onBroker, broker: aBroker{most: 100 * gib}, none: true, says: "isn't known yet"},
+		"no word of the count":      {to: onBroker, broker: aBroker{most: 100 * gib}, silent: true, says: "how much room the files need can't be told"},
+		"no word of the bucket":     {to: onBroker, broker: aBroker{err: errors.New("no such stream")}, says: "how much the broker's bucket may take can't be told"},
+		"there is no bucket yet":    {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs)},
+		"and it would be too small": {to: onBroker, broker: aBroker{err: natsjs.ErrStreamNotFound}, file: int64(needs) - 1, says: "`crewlet fleet set"},
+		"to a provider's":           {to: bucketNamed("acme"), broker: aBroker{most: 1}, none: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet := coordmemory.NewFleet()
-			e := &Engine{backends: &Backends{Fleet: fleet, Queue: tc.broker}}
+			e := &Engine{backends: &Backends{Fleet: fleet, Queue: tc.broker},
+				boot: &config.Bootstrap{Store: config.Store{Objects: config.StoreObjects{NatsMaxBytes: tc.file}}}}
 			if !tc.none {
 				if err := fleet.RecordStorageCount(t.Context(), coord.StorageCount{Node: "node-a", Files: 3000, Bytes: 10 * gib, CountedAt: time.Now().UTC()}); err != nil {
 					t.Fatal(err)
@@ -759,7 +765,7 @@ func TestTheFilesGoToTheBrokerOnlyWhereTheyFit(t *testing.T) {
 			if tc.silent {
 				e.backends.Fleet = silentCount{fleet}
 			}
-			says, err := e.filesHindered(t.Context(), toldEntry(t, tc.to))
+			says, err := e.filesHindered(t.Context(), nil, toldEntry(t, tc.to), false)
 			if err != nil || (tc.says == "") != (says == "") || !strings.Contains(says, tc.says) {
 				t.Errorf("the files are kept from it by %q (%v), want %q", says, err, tc.says)
 			}
@@ -783,9 +789,10 @@ type incompletely struct{}
 
 func (incompletely) Next(context.Context) ([]objstore.Reference, bool, error) { return nil, false, nil }
 
-// A STORE IS LET GO ONLY BY ROWS THAT WERE ALL READ: what this node can't see of the fleet's logs, and what it can't read of its own, is said.
+// A STORE IS LET GO ONLY BY ROWS THAT WERE ALL READ: what this node can't see of the fleet's logs, and what it can't read of its own, is said. By the same
+// rows a store's files are nobody's of the company's; what this node holds by now needs no word of the others.
 //
-// Mutations: ask the rows alone; pass an unread row over; take an error for nothing unseen.
+// Mutations: ask the rows alone; pass an unread row over; take an error for nothing unseen; ask the others for what needn't be current.
 func TestWhatThisNodeCantReadIsSaidOfTheFiles(t *testing.T) {
 	t.Parallel()
 	silent := errors.New("the position register is away")
@@ -804,6 +811,13 @@ func TestWhatThisNodeCantReadIsSaidOfTheFiles(t *testing.T) {
 		says, err := rows.Lacking(t.Context(), memobj.New(), func(objstore.Reference) error { return nil })
 		if says != tc.says || !errors.Is(err, tc.err) {
 			t.Errorf("%s: it says %q, %v; want %q, %v", name, says, err, tc.says, tc.err)
+		}
+		_, whole, err := rows.Named(t.Context(), []objstore.Key{objstore.KeyAt(time.Now())}, true)
+		if unseen := tc.unseen != "" || tc.err != nil; whole == unseen || !errors.Is(err, tc.err) {
+			t.Errorf("%s: whether every row that may name a file was read: %v, %v", name, whole, err)
+		}
+		if _, whole, err = rows.Named(t.Context(), nil, false); err != nil || !whole {
+			t.Errorf("%s: as this node holds them: %v, %v", name, whole, err)
 		}
 	}
 }

@@ -34,9 +34,9 @@ type Config struct {
 	// them. One that runs and is left out has its files put again, or can't reach where they went.
 	Nodes func(ctx context.Context, record coord.ObjectBackends) ([]Node, error)
 
-	// Hinders is what keeps new files from going into a store besides the nodes ([Look.Hinders]), or nil for nothing. It is
-	// asked only once every node has the store open.
-	Hinders func(ctx context.Context, wish coord.ObjectBackend) (string, error)
+	// Hinders is what keeps new files from going into a store besides the nodes ([Look.Hinders]), or nil for nothing. anew is
+	// whether none went there yet, as far as the record tells. It is asked only once every node has the store open.
+	Hinders func(ctx context.Context, wish coord.ObjectBackend, anew bool) (string, error)
 
 	Now func() time.Time
 
@@ -111,7 +111,8 @@ func (m *Mover) Look(ctx context.Context, wish *coord.ObjectBackend, without ...
 	look := Look{Record: record, Wish: *wish, Without: without, Name: m.cfg.Name, Nodes: nodes, Passed: passed, Now: m.cfg.Now()}
 	step, err := Next(look)
 	if err == nil && m.cfg.Hinders != nil && step.turns(look) {
-		if look.Hinders, err = m.cfg.Hinders(ctx, look.Wish); err != nil {
+		anew := record.Next != nil && look.called(*record.Next) == look.called(look.Wish)
+		if look.Hinders, err = m.cfg.Hinders(ctx, look.Wish, anew); err != nil {
 			return Progress{}, fmt.Errorf("objstore/move: learn whether the files can go into another store: %w", err)
 		}
 		step, err = Next(look)

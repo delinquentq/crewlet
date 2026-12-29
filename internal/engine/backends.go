@@ -705,15 +705,11 @@ func openBucket(ctx context.Context, bucket s3obj.Config, whose string) (*s3obj.
 func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets,
 	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
 
-	keys, err := bucketKeysOf(b, is, rows)
+	bucket, keys, err := toldBucket(ctx, b, is, rows)
 	if err != nil {
 		return objwhereabouts.Opened{}, err
 	}
-	bucket := bucketConfig(is.S3)
 	bucket.Metrics = rec
-	if bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx); err != nil {
-		return objwhereabouts.Opened{}, err
-	}
 	client, err := openBucket(ctx, bucket, "the fleet's")
 	if err != nil {
 		return objwhereabouts.Opened{}, err
@@ -722,6 +718,16 @@ func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObj
 		id, secret, err := keys.read(ctx)
 		return err == nil && (id != bucket.AccessKeyID || secret != bucket.SecretAccessKey), err
 	}}, nil
+}
+
+// toldBucket is how that store is reached, and where its credentials are kept.
+func toldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (s3obj.Config, bucketKeys, error) {
+	bucket := bucketConfig(is.S3)
+	keys, err := bucketKeysOf(b, is, rows)
+	if err == nil {
+		bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx)
+	}
+	return bucket, keys, err
 }
 
 // openBrokerBucket opens the bucket on the fleet's own broker.

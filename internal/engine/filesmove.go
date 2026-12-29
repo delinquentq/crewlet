@@ -14,11 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/move"
-	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/schedule"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE COMPANY'S FILES GO WHERE THE WHOLE FLEET IS TOLD TO KEEP THEM ([config.FleetSettings.Files]), moved by one node at a time while the
@@ -70,6 +67,7 @@ type filesMoveDuty struct {
 	declines func(context.Context) bool
 
 	records filesMoveRecords
+	rows    filesRows
 	mover   *move.Mover
 	node    string
 	now     func() time.Time // the fleet's time
@@ -81,8 +79,8 @@ type filesMoveDuty struct {
 // filesMoveOver is this node's part in it, over refs, all that names the company's files, of which copies are those that go by
 // this node's copy of a log.
 func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*filesMoveDuty, error) {
-	f := &filesMoveDuty{claim: e.workerDuty(filesMoveDutyName, filesMoveDutyTTL), records: e.backends.Fleet, node: e.id,
-		now: func() time.Time { return coord.CutAt(e.FleetTime()) }, raises: &e.fleetSettingsRaised, loop: newWakeful()}
+	f := &filesMoveDuty{claim: e.workerDuty(filesMoveDutyName, filesMoveDutyTTL), records: e.backends.Fleet, rows: filesRows{refs, e.unseen},
+		node: e.id, now: func() time.Time { return coord.CutAt(e.FleetTime()) }, raises: &e.fleetSettingsRaised, loop: newWakeful()}
 	var declined dutyDecline
 	giveBack := e.workerGiveBack(filesMoveDutyName)
 	f.declines = func(ctx context.Context) bool {
@@ -93,9 +91,11 @@ func (e *Engine) filesMoveOver(refs collect.References, copies []string) (*files
 		return true
 	}
 	var err error
-	if f.mover, err = move.NewMover(move.Config{Records: askedStores{e.backends.Fleet}, Rows: filesRows{refs, e.unseen},
-		Name: objectStoreNamed, Kept: e.backends.Objects.Kept, Nodes: e.filesNodes, Hinders: e.filesHindered, Now: f.now,
-		Changed: f.loop.wake}); err != nil {
+	if f.mover, err = move.NewMover(move.Config{Records: askedStores{e.backends.Fleet}, Rows: f.rows,
+		Name: objectStoreNamed, Kept: e.backends.Objects.Kept, Nodes: e.filesNodes, Now: f.now, Changed: f.loop.wake,
+		Hinders: func(ctx context.Context, wish coord.ObjectBackend, anew bool) (string, error) {
+			return e.filesHindered(ctx, f.rows, wish, anew)
+		}}); err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
 	}
 	return f, nil
@@ -177,13 +177,18 @@ func (f *filesMoveDuty) holds(ctx context.Context) (bool, error) {
 	return held, err
 }
 
-// filesWished is the store that set tells the whole fleet to keep the company's files in, as the record of where they are has
-// it, nil where nobody says: they come together where new ones go.
+// filesWished is the store that set has the whole fleet keep the company's files in ([filesToldBy]).
 func filesWished(set coord.FleetSettings) (*coord.ObjectBackend, error) {
 	given, err := config.ReadFleetSettings(set.Settings)
 	if err != nil {
 		return nil, err
 	}
+	return filesToldBy(given)
+}
+
+// filesToldBy is the store that given has the whole fleet keep the company's files in, as the record of where they are has it, nil
+// where nobody says: they come together where new ones go.
+func filesToldBy(given config.FleetSettings) (*coord.ObjectBackend, error) {
 	o, told, err := given.Files()
 	if err != nil || !told {
 		return nil, err
@@ -273,13 +278,18 @@ func nextStore(b coord.ObjectBackends) []coord.ObjectBackend {
 func storesNamed(stores ...coord.ObjectBackend) string {
 	var out []string
 	for _, store := range stores {
-		name, err := objectStoreNamed(store)
-		if err != nil {
-			name = "one that this build can't read"
-		}
-		out = append(out, name)
+		out = append(out, storeNamed(store))
 	}
 	return strings.Join(out, ", ")
+}
+
+// storeNamed is [objectStoreNamed] for somebody who reads it.
+func storeNamed(store coord.ObjectBackend) string {
+	name, err := objectStoreNamed(store)
+	if err != nil {
+		return "one that this build can't read"
+	}
+	return name
 }
 
 // keep has the record say is, where that says anything else than was.
@@ -345,6 +355,19 @@ type filesRows struct {
 	unseen func(context.Context) (string, error) // [Engine.unseen]
 }
 
+// Named is [collect.References.Named], and with current all that may name a file was read only where this node knows of every log.
+func (r filesRows) Named(ctx context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error) {
+	unread := ""
+	if current {
+		var err error
+		if unread, err = r.unseen(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	named, whole, err := r.References.Named(ctx, among, current)
+	return named, whole && unread == "", err
+}
+
 // Lacking is [collect.References.Lacking], and what this node can't read of what may name a file.
 func (r filesRows) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (unread string, err error) {
 	if unread, err = r.unseen(ctx); err != nil {
@@ -407,54 +430,4 @@ func (e *Engine) filesSaidBy(is *coord.FilesStatus, record coord.ObjectBackends)
 		out.Unopened = append(out.Unopened, objwhereabouts.Unopened{At: u.At, Name: name, Why: errors.New(u.Why)})
 	}
 	return out
-}
-
-// fleetStream is the broker, as the room in its bucket is asked of it: satisfied by the JetStream queue.
-type fleetStream interface {
-	FleetStream(ctx context.Context, name string) (jetstream.FleetStream, error)
-}
-
-// filesHindered is what keeps new files from going into wish besides the nodes, in a sentence's words, "" for nothing: the
-// broker's bucket takes no more than it is given, and once it is full nobody uploads anything.
-//
-// BY WHAT THE COMPANY'S FILES TAKE AS THEY WERE LAST COUNTED ([coord.StorageCount]), which is some files too few or too many.
-func (e *Engine) filesHindered(ctx context.Context, wish coord.ObjectBackend) (string, error) {
-	to, err := storeObjectsOf(wish)
-	broker, is := e.backends.Queue.(fleetStream)
-	if err != nil || !is || to.BackendOrDefault() != config.ObjectBackendNATS {
-		return "", err
-	}
-	count, counted, err := askBriefly(ctx, e.backends.Fleet.StorageCount)
-	switch {
-	case err != nil:
-		return "how much room the files need can't be told: " + err.Error(), nil
-	case !counted:
-		return "how much room the files need isn't known yet: a node counts them each minute", nil
-	}
-	bucket, _, err := askBriefly(ctx, func(ctx context.Context) (jetstream.FleetStream, bool, error) {
-		stream, unread := broker.FleetStream(ctx, natsobj.Stream)
-		return stream, unread == nil, unread
-	})
-	if err != nil {
-		return "how much the broker's bucket may take can't be told: " + err.Error(), nil
-	}
-	return bucketLacks(count, bucket.MaxBytes), nil
-}
-
-// bucketLacks is that the broker's bucket, which takes most at most, 0 for no such limit, is too small for the files counted, ""
-// where it isn't.
-func bucketLacks(count coord.StorageCount, most uint64) string {
-	needs := natsobj.RoomFor(count.Files, count.Bytes)
-	if most == 0 || uint64(needs) <= most {
-		return ""
-	}
-	return fmt.Sprintf("the broker's bucket takes %s at most, and the company's %s need about %s there: `crewlet fleet set %s=%s` "+
-		"gives it more", objstore.SizeAbout(int64(most)), words.Count(count.Files, "file", "files"), objstore.SizeAbout(needs),
-		fleetBucketSize, sizeTyped(bucketOffered(needs)))
-}
-
-// bucketOffered is how large a bucket somebody is told to have for what needs so much now: half as much again, in whole GiB.
-func bucketOffered(needs int64) int64 {
-	const gib = 1 << 30
-	return (needs + needs/2 + gib - 1) / gib * gib
 }

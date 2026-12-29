@@ -1,0 +1,149 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/move"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+)
+
+// WHAT KEEPS THE COMPANY'S FILES FROM A STORE THAT EVERY NODE CAN USE: too little room in the broker's own bucket, and somebody else's files
+// in a provider's. A move waits for either before a file goes there ([move.Config.Hinders]), and whoever asks for one hears of it
+// beforehand ([FleetSettings.judgeFiles]).
+
+// filesHindered is that of wish, in a sentence's words, "" for nothing. anew is whether none of the company's files went there yet, as far
+// as the fleet's record tells, and rows what names them.
+func (e *Engine) filesHindered(ctx context.Context, rows move.Rows, wish coord.ObjectBackend, anew bool) (string, error) {
+	to, err := storeObjectsOf(wish)
+	switch {
+	case err != nil:
+		return "", err
+	case to.BackendOrDefault() == config.ObjectBackendNATS:
+		return e.brokerLacks(ctx, 0), nil
+	case !anew:
+		return "", nil
+	}
+	store, open := e.backends.Objects.Reached(to.Identity())
+	if !open {
+		return fmt.Sprintf("what is in %s already isn't known yet", filesSaid(to)), nil
+	}
+	return bucketUnfit(ctx, store, rows, to, true), nil
+}
+
+// bucketUnfit is why no file may go into the bucket that to says, which this node has open as store, "" for no reason: it can't be listed,
+// or where none of the company's went there yet (anew), it holds somebody else's.
+func bucketUnfit(ctx context.Context, store objstore.Backend, rows move.Rows, to config.StoreObjects, anew bool) string {
+	ctx, cancel := context.WithTimeout(ctx, filesMoveAsk)
+	defer cancel()
+	held, err := move.Holds(ctx, store)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("this node can't use %s: %v", filesSaid(to), err)
+	case !anew:
+		return ""
+	}
+	where := "the bucket " + to.S3.Bucket
+	if to.S3.Prefix != "" {
+		where += " under " + to.S3.Prefix
+	}
+	others, err := move.Others(ctx, held, rows)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("whether %s holds another company's files can't be told: %v", where, err)
+	case others:
+		return fmt.Sprintf("%s holds files that none of the company's records name, such as another company's, and the engine would delete "+
+			"them there as leftovers: give the company a prefix of its own (`crewlet fleet set store.objects.s3.prefix=…`), or empty it", where)
+	}
+	return ""
+}
+
+// noRows is what names the company's files on a node that holds none of its records: nobody can tell there.
+type noRows struct{ move.Rows }
+
+func (noRows) Named(context.Context, []objstore.Key, bool) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, false, nil
+}
+
+// filesNamed is what names the company's files, as this node holds it.
+func (e *Engine) filesNamed() move.Rows {
+	if e.objects == nil {
+		return noRows{}
+	}
+	e.objects.collectorMu.Lock()
+	defer e.objects.collectorMu.Unlock()
+	if e.objects.mover == nil {
+		return noRows{}
+	}
+	return e.objects.mover.rows
+}
+
+// fleetStream is the broker, as the room in its bucket is asked of it: satisfied by the JetStream queue.
+type fleetStream interface {
+	FleetStream(ctx context.Context, name string) (jetstream.FleetStream, error)
+}
+
+// brokerLacks is that the broker's own bucket has too little room for the company's files, or that nobody can say, "" for enough: it takes
+// no more than it is given, and once it is full nobody uploads anything. given is what somebody gives it with the files, 0 for nothing.
+//
+// BY WHAT THEY TAKE AS THEY WERE LAST COUNTED ([coord.StorageCount]), which is some files too few or too many.
+func (e *Engine) brokerLacks(ctx context.Context, given int64) string {
+	broker, is := e.backends.Queue.(fleetStream)
+	if !is {
+		return ""
+	}
+	count, counted, err := askBriefly(ctx, e.backends.Fleet.StorageCount)
+	switch {
+	case err != nil:
+		return "how much room the files need can't be told: " + err.Error()
+	case !counted:
+		return "how much room the files need isn't known yet: a node counts them each minute"
+	}
+	most := uint64(given)
+	if given == 0 {
+		if most, err = e.bucketTakes(ctx, broker); err != nil {
+			return "how much the broker's bucket may take can't be told: " + err.Error()
+		}
+	}
+	return bucketLacks(count, most)
+}
+
+// bucketTakes is how much the broker's own bucket may hold, 0 for whatever comes, and where there is none yet, what this node would make one
+// for.
+func (e *Engine) bucketTakes(ctx context.Context, broker fleetStream) (uint64, error) {
+	bucket, _, err := askBriefly(ctx, func(ctx context.Context) (jetstream.FleetStream, bool, error) {
+		stream, unread := broker.FleetStream(ctx, natsobj.Stream)
+		return stream, unread == nil, unread
+	})
+	if errors.Is(err, natsjs.ErrStreamNotFound) {
+		reserved, _ := objectsReservation(ctx, e.boot, e.backends.Queue, func(dir string) (int64, error) {
+			return freeBesideBackups(ctx, e.boot, dir)
+		})
+		return uint64(reserved), nil
+	}
+	return bucket.MaxBytes, err
+}
+
+// bucketLacks is that the broker's bucket, which takes most at most, 0 for no such limit, is too small for the files counted, ""
+// where it isn't.
+func bucketLacks(count coord.StorageCount, most uint64) string {
+	needs := natsobj.RoomFor(count.Files, count.Bytes)
+	if most == 0 || uint64(needs) <= most {
+		return ""
+	}
+	return fmt.Sprintf("the broker's bucket takes %s at most, and the company's files need about %s there: `crewlet fleet set %s=%s` "+
+		"gives it more", objstore.SizeAbout(int64(most)), objstore.SizeAbout(needs), fleetBucketSize, sizeTyped(bucketOffered(needs)))
+}
+
+// bucketOffered is how large a bucket somebody is told to have for what needs so much now: half as much again, in whole GiB.
+func bucketOffered(needs int64) int64 {
+	const gib = 1 << 30
+	return (needs + needs/2 + gib - 1) / gib * gib
+}

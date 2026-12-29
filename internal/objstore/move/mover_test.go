@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -274,7 +275,7 @@ func TestTheTurnWaitsForWhatElseTheStoreNeeds(t *testing.T) {
 	m, _ := newMoving(t, "a", 0)
 	hinders, asked, errSilent := "b has no room", 0, errors.New("no answer")
 	cfg := m.config()
-	cfg.Hinders = func(_ context.Context, wish coord.ObjectBackend) (string, error) {
+	cfg.Hinders = func(_ context.Context, wish coord.ObjectBackend, _ bool) (string, error) {
 		if name, err := nameOf(wish); err != nil || name != "b" {
 			t.Errorf("it is asked of %q, %v", name, err)
 		}
@@ -315,6 +316,32 @@ func TestTheTurnWaitsForWhatElseTheStoreNeeds(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.says.Version = record.Version
+	}
+}
+
+// WHETHER ANY FILE WENT INTO THE STORE YET IS SAID WITH THE QUESTION, as the record has it: none did into one that is only to be the next, and one
+// that they are on their way out of has some.
+//
+// Mutations: say that none did of each, or of none.
+func TestTheTurnIsAskedAboutWithWhetherAnyFileWentThereYet(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		is, wish string
+		anew     bool
+	}{{"a > b", "b", true}, {"b, a", "a", false}, {"a, b > c", "b", false}, {"a, b > c", "c", true}} {
+		m, _ := newMoving(t, tc.is, 0)
+		cfg, asked := m.config(), []bool(nil)
+		cfg.Hinders = func(_ context.Context, _ coord.ObjectBackend, anew bool) (string, error) {
+			asked = append(asked, anew)
+			return "", nil
+		}
+		mover, err := move.NewMover(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at, lookErr := mover.Look(t.Context(), new(entry(tc.wish))); lookErr != nil || at.Write == nil || !slices.Equal(asked, []bool{tc.anew}) {
+			t.Errorf("from %s into %s: %+v, %v, asked with %v, want %v once", tc.is, tc.wish, at, lookErr, asked, tc.anew)
+		}
 	}
 }
 

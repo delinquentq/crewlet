@@ -24,8 +24,9 @@
 //
 //  1. The new store is named as the next one. Every node that runs opens it, and none puts an object there or looks for
 //     one yet, so whoever named the wrong store takes it back at once.
-//  2. New objects go into it, and the store that they went into is left. A node that hasn't heard of that yet still puts
-//     them where they went. A read asks each store that may hold the object.
+//  2. New objects go into it, unless it holds files that aren't the company's ([Others]), and the store that they went
+//     into is left. A node that hasn't heard of that yet still puts them where they went. A read asks each store that may
+//     hold the object.
 //  3. The stores that are left are closed, once no node puts anything there any more: what is put there from then on is
 //     found by nobody. Until then a pass copies what is there already.
 //  4. A pass copies all that they hold, and what the rows name beside it.
@@ -98,8 +99,9 @@ const Shown = 100
 
 // Rows says what the company's rows say of objects, as collect.References does.
 type Rows interface {
-	// Named answers, for each of among that a row names and whose object the company is owed, such a row, and whether every
-	// row was read that may name one: as this node holds them, or with current no older than the logs were when it was asked.
+	// Named answers, for each of among that a row names and whose object the company is owed, such a row: as this node holds
+	// them, or with current no older than the logs were when it was asked, and then whether every row was read that may name
+	// one.
 	Named(ctx context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error)
 
 	// Lacking hands found each object that a row names, that the company is owed and that in doesn't hold as the row says, by
